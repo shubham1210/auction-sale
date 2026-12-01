@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         BuyFromAuction Deal Watcher
 // @namespace    bfa-deal-watcher
-// @version      2.0.2
-// @description  Polls the BuyFromAuction store API every 10 seconds from noon until 7 PM local time and alerts when a watched product is in stock.
+// @version      2.1.0
+// @description  Checks BuyFromAuction's newest listings every 10 seconds (you can change it) from noon to 7 PM, shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click.
 // @match        https://buyfromauction.in/*
 // @match        https://www.buyfromauction.in/*
 // @match        http://buyfromauction.in/*
@@ -14,7 +14,16 @@
 // Two ways to run it:
 //   A) Tampermonkey/Violentmonkey: install this file; it starts whenever a buyfromauction.in tab is open.
 //   B) Quick test: open buyfromauction.in, press F12 > Console, paste this whole file, press Enter.
-// Keep one buyfromauction.in tab open (a background tab is fine). Only one tab polls at a time.
+// Keep one buyfromauction.in tab open (a background tab is fine). Only one tab checks at a time. With
+// Tampermonkey, every other buyfromauction.in tab shows the same results, so a second tab or window
+// with the panel expanded works as a second screen.
+//
+// The panel:
+//   Matches        watched products in stock. "Buy now" puts the item in your cart and opens checkout
+//                  in a new tab, so this tab keeps watching. Clicking a desktop alert does the same.
+//   New listings   every listing the watcher sees arrive, newest at the top. Earlier ones stay where
+//                  they are, so you can scroll back through the day.
+//   Check every … sec   how often to check (10 by default). This browser remembers what you type.
 
 (function () {
   'use strict';
@@ -25,7 +34,7 @@
   // ===================================================================
   //
   // type 'keyword' : match on product name + brand.
-  //   search   : terms sent to the site's search (one request per term, every tick)
+  //   search   : terms sent to the site's search (one request per term, every full check)
   //   any      : product matches if its text contains ANY of these
   //   all      : ...and ALL of these (optional, to narrow)
   //
@@ -35,7 +44,7 @@
   //   requireAny : title must contain one of these words (e.g. 'tab', 'ipad') to count as this device
   //   modelHints : fill in specs the title leaves out, e.g. { 'tab s12 ultra': { screen: 14.6 } }
   //   allowUnknownRam / allowUnknownScreen : accept a listing whose title doesn't state that spec
-  //   query / queries / search : extra API requests made every tick for this rule
+  //   query / queries / search : extra API requests made every full check for this rule
   //
   // Optional on any rule: exclude: ['refurbished'], minPrice: 8000, maxPrice: 40000, minDiscount: 30 (%),
   //   categorySlugs: ['tablets'] (only listings in these site categories)
@@ -118,33 +127,28 @@
   ];
 
   const SETTINGS = {
-    // When to watch, in your computer's local time (24-hour clock). Outside these windows the
-    // watcher sleeps and sends no requests. everyMin = minutes between checks in that window.
-    // Set activeHours: [] to watch all day every intervalSec instead.
+    // Seconds between checks. This is the default: change it in the panel ("Check every … sec"),
+    // which this browser remembers. Empty that box to come back to this value.
+    intervalSec: 10,
+    // When to watch, in your computer's local time (24-hour clock). Outside these hours the watcher
+    // sleeps and sends no requests ("Check now" still works). Set activeHours: [] to watch all day.
     activeHours: [
-      { from: '12:00', to: '19:00', everyMin: 10 / 60 },
+      { from: '12:00', to: '19:00' },
     ],
-    intervalSec: 10,        // how often to poll when activeHours is empty
-    // Slow down while the shop is quiet: after `afterMin` with no listing added, sold or repriced,
-    // the gap between checks moves to the next entry of `stepsMin` and stays on the last one.
-    // Any change (or "Check now") drops straight back to the normal pace. Editable from the panel.
-    idleBackoff: {
-      enabled: true,
-      afterMin: 5,
-      stepsMin: [1, 2, 4, 8, 16, 30],
-    },
     latestPages: 2,         // most pages of newest listings read per check (page 2 only if page 1 is all new)
     fullScanEveryMin: 10,   // category + search requests for every rule run this often (and on "Check now")
     perPage: 100,
+    feedSize: 300,          // the "New listings" screen keeps this many of the latest arrivals
     inStockOnly: true,      // only alert on items you can actually buy
     sound: true,
+    soundSec: 2,            // how long the alert sound keeps beeping
     desktopNotify: true,
     requestGapMs: 1500,     // pause between API calls so the site's firewall doesn't see a burst
     maxBackoffMin: 30,      // if the site refuses everything, wait up to this long between retries
     requestTimeoutSec: 20,  // give up on a request that hasn't answered in this long
     reloadEveryHours: 4,    // Tampermonkey only: reload the idle watcher tab this often to refresh login and the site's checks
     autoCart: {
-      enabled: true,        // put new matches straight into your cart (you still check out yourself)
+      enabled: true,        // put new matches straight into your cart, so "Buy now" goes straight to checkout
       maxPerCheck: 5,       // safety cap: at most this many items added in one check
       maxPrice: null,       // e.g. 60000 to never auto-add anything above ₹60,000
     },
@@ -205,7 +209,7 @@
     const screens = [];
     // Not screens: dimensions ("12X8 Inches") and ranges ("for 14 to 32 Inch TVs").
     const notScreen = (m) => /(x|to)\s*$/.test(s.slice(Math.max(0, m.index - 4), m.index));
-    for (const m of s.matchAll(/(?<![\d.])(\d{1,2}(?:\.\d{1,2})?)\s*-?\s*(?:inches|inch|in\b|"|''|\u201d|\u2033)/g)) if (!notScreen(m)) screens.push(+m[1]);
+    for (const m of s.matchAll(/(?<![\d.])(\d{1,2}(?:\.\d{1,2})?)\s*-?\s*(?:inches|inch|in\b|"|''|”|″)/g)) if (!notScreen(m)) screens.push(+m[1]);
     for (const m of s.matchAll(/(?<![\d.])(\d{2}(?:\.\d{1,2})?)\s*cm\b/g)) if (!notScreen(m)) screens.push(Math.round((+m[1] / 2.54) * 10) / 10);
     const okScreens = screens.filter((v) => v >= 5 && v <= 20);
     return {
@@ -256,7 +260,8 @@
       if (req.minRam && (spec.ram == null ? !req.allowUnknownRam : spec.ram < req.minRam)) return null;
       if (req.minScreen && (spec.screen == null ? !req.allowUnknownScreen : spec.screen < req.minScreen)) return null;
       const parts = [];
-      if (req.minRam || spec.ram) parts.push(`${spec.ram ?? '?'} GB RAM`);
+      if (spec.ram) parts.push(`${spec.ram} GB RAM`);
+      else if (req.minRam) parts.push('RAM not stated');
       if (spec.storage) parts.push(spec.storage >= 1024 ? `${spec.storage / 1024} TB` : `${spec.storage} GB`);
       if (spec.screen) parts.push(`${spec.screen}"`);
       return parts.join(', ') || 'match';
@@ -279,10 +284,10 @@
   // ---------- watch hours ----------
   const toMin = (hhmm) => { const [h, m] = String(hhmm).split(':').map(Number); return h * 60 + (m || 0); };
   const atMinute = (d, min) => { const t = new Date(d); t.setHours(0, 0, 0, 0); t.setMinutes(min); return t; };
-  // The watch window covering time d, or null outside watch hours.
+  // The watch window covering time d, { end: null } when watching all day, or null outside watch hours.
   function windowAt(d = new Date(), settings = SETTINGS) {
     const hrs = settings.activeHours || [];
-    if (!hrs.length) return { everyMin: settings.intervalSec / 60, end: null };
+    if (!hrs.length) return { end: null };
     const m = d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
     const w = hrs.find((x) => m >= toMin(x.from) && m < toMin(x.to));
     return w ? { ...w, end: atMinute(d, toMin(w.to)) } : null;
@@ -296,8 +301,6 @@
     if (next != null) return atMinute(d, next);
     const t = atMinute(d, starts[0]); t.setDate(t.getDate() + 1); return t;
   }
-  const longestIntervalMs = (settings = SETTINGS) =>
-    Math.max(settings.intervalSec / 60, ...(settings.activeHours || []).map((x) => x.everyMin)) * 60000;
   const hoursSummary = (settings = SETTINGS) => {
     const hrs = settings.activeHours || [];
     if (!hrs.length) return 'all day';
@@ -305,9 +308,24 @@
     return `${f(Math.min(...hrs.map((x) => toMin(x.from))))}–${f(Math.max(...hrs.map((x) => toMin(x.to))))}`;
   };
 
-  // Node test hook: `node -e "const w=require('./bfa-deal-watcher.user.js')"`
+  // ---------- new-listings feed ----------
+  // Which of the newest listings (newest first) just arrived. Listings above the last one already
+  // known are new; unknown listings below it are older ones that moved up the list because something
+  // sold, so they aren't news. When none of them is known yet, they all count.
+  function feedArrivals(items, known) {
+    let last = -1;
+    items.forEach((p, i) => { if (known.has(p.id)) last = i; });
+    const seen = new Set();
+    return (last < 0 ? items : items.slice(0, last)).filter((p) => {
+      if (known.has(p.id) || seen.has(p.id)) return false;
+      seen.add(p.id);
+      return true;
+    });
+  }
+
+  // Node test hook: `node -e "const w=require('./flash-sale-capture.js')"`
   if (typeof window === 'undefined') {
-    module.exports = { parseSpecs, evaluate, WATCHLIST, SETTINGS, MATCHERS, windowAt, nextWindowStart };
+    module.exports = { parseSpecs, evaluate, feedArrivals, WATCHLIST, SETTINGS, MATCHERS, windowAt, nextWindowStart };
     return;
   }
 
@@ -318,74 +336,61 @@
 
   const API = '/wp-json/wc/store/v1/products';
   const STORE = 'bfaWatcher.v1';
+  const VIEW = 'bfaWatcher.view.v1';     // matches + new-listings feed; other tabs show it too
+  const PREFS = 'bfaWatcher.ui.v1';      // panel layout in this browser
   const LOCK = 'bfaWatcher.lock';
   const TAB = Math.random().toString(36).slice(2);
+  const DEFAULT_INTERVAL_SEC = SETTINGS.intervalSec;
+  const MIN_INTERVAL_SEC = 5;            // a check is 1–4 requests 1.5 s apart, so faster gains nothing
 
-  const state = (() => {
-    try { return { alerted: {}, carted: {}, extraRules: [], ...JSON.parse(localStorage.getItem(STORE) || '{}') }; }
-    catch { return { alerted: {}, carted: {}, extraRules: [] }; }
-  })();
-  const save = () => { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch {} };
+  const load = (key, empty) => {
+    try { return { ...empty, ...JSON.parse(localStorage.getItem(key) || '{}') }; } catch { return { ...empty }; }
+  };
+  const store = (key, value) => {
+    try { localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value)); return true; } catch { return false; }
+  };
+
+  const state = load(STORE, { alerted: {}, carted: {}, extraRules: [] });
+  const save = () => store(STORE, state);
   const VERSION = '2.0.0';
   if (state.ver !== VERSION) { state.level = 0; delete state.botParams; state.ver = VERSION; save(); }
+  if ('tuning' in state) { delete state.tuning; save(); }       // settings of the old "Pace" panel
+  if (state.intervalSec >= MIN_INTERVAL_SEC && state.intervalSec <= 3600) SETTINGS.intervalSec = state.intervalSec;
 
-  // Pace settings the panel can change, kept per browser.
-  const DEFAULT_TUNING = { intervalSec: SETTINGS.intervalSec, idleBackoff: { ...SETTINGS.idleBackoff, stepsMin: [...SETTINGS.idleBackoff.stepsMin] } };
-  function applyTuning(t) {
-    if (!t) return;
-    if (t.intervalSec > 0) {
-      SETTINGS.intervalSec = t.intervalSec;
-      (SETTINGS.activeHours || []).forEach((w) => { w.everyMin = t.intervalSec / 60; });   // same pace in every watch window
-    }
-    if (t.idleBackoff) Object.assign(SETTINGS.idleBackoff, t.idleBackoff);
-  }
-  applyTuning(state.tuning);
+  let view = load(VIEW, { matches: [], feed: [] });
+  let viewJson = '';
+  const saveView = () => { const j = JSON.stringify(view); if (j !== viewJson && store(VIEW, j)) viewJson = j; };
+  const prefs = load(PREFS, { tab: 'matches', min: false, big: false, feedSeen: 0 });
+  const savePrefs = () => store(PREFS, prefs);
+  const onCartPage = /^\/(cart|checkout)(\/|$)/.test(location.pathname);
+  let minimized = !!prefs.min || onCartPage;    // on cart/checkout, start small so the order form stays visible
 
   const rules = () => [...WATCHLIST, ...state.extraRules];
-  let timer = null, running = false, blockedStreak = 0, nextAt = null;
+  let timer = null, stopped = false, running = false, blockedStreak = 0, nextAt = null;
   let tickStarted = 0, lastDone = Date.now(), pausedNote = '', pausedUntil = 0, lastInput = Date.now();
   const setNote = (text, minutes = 60) => { pausedNote = text; pausedUntil = Date.now() + minutes * 60000; };
   const pageStarted = Date.now();
-  let current = [];                // matches from the latest tick
-  let status = { last: null, scanned: 0, errors: 0, standby: false, blocked: false };
+  let status = { last: null, errors: 0, standby: false, blocked: false, offline: false };
   const skipUntil = {};            // query key -> timestamp; queries the site keeps refusing
   let lastSeenIds = new Set();     // listings read from the newest-listings feed in the last check
   let lastFull = 0;                // time of the last full check
-  let idleStep = 0, idleSig = '', stepAt = 0, quietSince = 0;   // adaptive pace while nothing changes
+  const intervalMs = () => SETTINGS.intervalSec * 1000;
 
-  const idleMs = () => {
-    const steps = SETTINGS.idleBackoff?.stepsMin || [];
-    return idleStep ? steps[Math.min(idleStep, steps.length) - 1] * 60000 : 0;
-  };
-  const fmtEvery = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} sec` : `${Math.round(ms / 6000) / 10} min`);
-
-  // Any listing added, sold or repriced on the newest-listings pages counts as activity; while the
-  // feed stands still the gap between checks climbs one rung of stepsMin per quiet afterMin.
-  function updatePace(sig) {
-    const cfg = SETTINGS.idleBackoff || {};
-    const steps = cfg.stepsMin || [];
-    const now = Date.now();
-    if (!cfg.enabled || !steps.length || !sig) { idleStep = 0; return; }
-    if (sig !== idleSig) {
-      if (idleStep) console.info('[BFA watcher] listings changed; back to the normal pace');
-      idleSig = sig; idleStep = 0; stepAt = now; quietSince = now;
-      return;
-    }
-    if (now - stepAt >= (cfg.afterMin ?? 5) * 60000 && idleStep < steps.length) {
-      idleStep++; stepAt = now;
-      console.info(`[BFA watcher] nothing new for ${cfg.afterMin} min; checking every ${steps[idleStep - 1]} min now`);
-    }
-  }
-
+  // One tab checks, the others stand by. The checking tab refreshes the lock with every request, so
+  // a long full check doesn't look abandoned; a lock nobody touched for a minute is free to take.
+  const lockStaleMs = () => Math.max(60000, intervalMs() * 3);
   function haveLock() {
     const now = Date.now();
     let l = null;
     try { l = JSON.parse(localStorage.getItem(LOCK) || 'null'); } catch {}
-    if (!l || l.tab === TAB || now - l.ts > Math.max(longestIntervalMs(), idleMs()) * 2.5) {
-      localStorage.setItem(LOCK, JSON.stringify({ tab: TAB, ts: now }));
+    if (!l || l.tab === TAB || now - l.ts > lockStaleMs()) {
+      store(LOCK, { tab: TAB, ts: now });
       return true;
     }
     return false;
+  }
+  function touchLock() {
+    try { if (JSON.parse(localStorage.getItem(LOCK) || 'null')?.tab === TAB) store(LOCK, { tab: TAB, ts: Date.now() }); } catch {}
   }
   addEventListener('beforeunload', () => {
     try { if (JSON.parse(localStorage.getItem(LOCK) || '{}').tab === TAB) localStorage.removeItem(LOCK); } catch {}
@@ -421,6 +426,7 @@
     const wait = lastReq + SETTINGS.requestGapMs * (1 + Math.random() / 3) - Date.now();
     if (wait > 0) await sleep(wait);
     lastReq = Date.now();
+    touchLock();
     const url = new URL(API, location.origin);
     for (const [k, v] of Object.entries({ ...params, _fields: FIELDS })) if (v != null) url.searchParams.set(k, v);
     const res = await fetchT(url, FETCH_OPTS);
@@ -458,6 +464,34 @@
     ];
   }
 
+  // The few fields the panel needs: small enough to keep in this browser and share with other tabs.
+  const slim = (p) => ({
+    id: p.id, name: decode(p.name), price: money(p, 'price'), mrp: money(p, 'regular_price'),
+    img: p.images?.[0]?.thumbnail || p.images?.[0]?.src || '', link: p.permalink || '',
+    inStock: !!(p.is_in_stock && p.is_purchasable),
+  });
+
+  // Put this check's arrivals on top of the feed. Listings already there keep their place; their
+  // price and stock are refreshed whenever a request reads them again.
+  function updateFeed(latest, pool, matchOf, now) {
+    const known = new Map(view.feed.map((f) => [f.id, f]));
+    for (const p of pool.values()) {
+      const f = known.get(p.id);
+      if (f) Object.assign(f, slim(p), matchOf.has(p.id) ? { match: matchOf.get(p.id) } : {});
+    }
+    const baseline = !view.feed.length;      // first check ever: what's listed now, not arrivals
+    const arrivals = feedArrivals(latest, known);
+    if (arrivals.length) {
+      view.feed = [
+        ...arrivals.map((p) => ({
+          ...slim(p), t: now, ...(baseline ? { base: 1 } : {}), ...(matchOf.has(p.id) ? { match: matchOf.get(p.id) } : {}),
+        })),
+        ...view.feed,
+      ].slice(0, SETTINGS.feedSize);
+    }
+    return { added: baseline ? 0 : arrivals.length, baseline: baseline ? arrivals.length : 0 };
+  }
+
   // Quick check (every interval): newest listings only — every new listing appears there first.
   // Full check (every fullScanEveryMin, and on "Check now"): also each rule's category/search
   // requests, which find older in-stock items and refresh stock for everything in the panel.
@@ -468,6 +502,7 @@
     status.standby = false;
     running = true;
     tickStarted = Date.now();
+    render();
     const pool = new Map();
     let errors = 0, ok = 0, requests = 0, netErrors = 0;
     const grab = async (params, { skipOnFail = false } = {}) => {
@@ -488,17 +523,16 @@
     };
     try {
       const pages = Math.max(SETTINGS.latestPages, 1);
-      // Read the next page only if every listing on this one is new since the last check
-      // (compared by listing, not by ID number — the shop's IDs don't always follow publish order).
-      const prevSeen = lastSeenIds, seenNow = new Set();
-      let newCount = 0;
-      const feed = [];
+      // Read the next page only if every listing on this one is new since the last check (compared
+      // by listing, not by ID number — the shop's IDs don't always follow publish order). After a
+      // reload, the saved feed says what was already seen.
+      const prevSeen = lastSeenIds.size ? lastSeenIds : new Set(view.feed.map((f) => f.id));
+      const seenNow = new Set(), latest = [];
       for (let page = 1; page <= pages * 2; page++) {    // ×2 covers the 50-per-page fallback
         const r = await grab({ page });
         if (!r || !r.items.length) break;
-        feed.push(...r.items);
+        latest.push(...r.items);
         const fresh = r.items.filter((p) => !prevSeen.has(p.id)).length;
-        if (prevSeen.size) newCount += fresh;
         r.items.forEach((p) => seenNow.add(p.id));
         if (r.items.length < r.perPage || pool.size >= pages * SETTINGS.perPage) break;
         if (prevSeen.size && fresh < r.items.length) break;  // reached listings already checked
@@ -506,50 +540,47 @@
       }
       if (seenNow.size) lastSeenIds = seenNow;
       if (ok === 0) {
-        // No answers at all = connection problem: keep retrying every ~2 minutes (and immediately
-        // when the browser reports it's back online). Refusals (403) back off further each time.
+        // No answers at all = connection problem: keep retrying (and immediately when the browser
+        // reports it's back online). Refusals (403) back off further each time.
         const offline = errors > 0 && netErrors === errors;
         blockedStreak = offline ? 1 : blockedStreak + 1;
         status = { ...status, last: new Date(), errors, blocked: !offline, offline, standby: false };
-        render();
         return;
       }
       blockedStreak = 0;
-      updatePace(feed.map((p) => `${p.id}:${p.prices?.price}:${p.is_in_stock ? 1 : 0}`).join(','));
       if (full) {
         for (const rule of rules()) for (const q of queriesFor(rule)) await grab(q, { skipOnFail: true });
         lastFull = Date.now();
       }
 
-      const matches = [];
+      const now = Date.now();
+      const found = [];
       for (const p of pool.values()) {
         for (const rule of rules()) {
           const note = evaluate(p, rule, SETTINGS);
-          if (note) { matches.push({ p, rule, note }); break; }
+          if (note) { found.push({ p, rule, note }); break; }
         }
       }
-      matches.sort((a, b) => b.p.id - a.p.id);
-      const fresh = matches.filter((m) => !state.alerted[m.p.id]);
-      fresh.forEach((m) => { state.alerted[m.p.id] = Date.now(); m.fresh = true; });
-      save();
-      if (fresh.length) { idleStep = 0; stepAt = quietSince = Date.now(); }   // a match found by a search counts as activity too
-      if (full) {
-        current = matches;
-      } else {
-        // Keep earlier matches (found by a full check) unless we just re-read them; sold items
-        // drop out at the next full check at the latest.
-        const byId = new Map(current.map((m) => [m.p.id, { ...m, fresh: false }]));
-        for (const id of pool.keys()) byId.delete(id);
-        for (const m of matches) byId.set(m.p.id, m);
-        current = [...byId.values()].sort((a, b) => b.p.id - a.p.id);
+      const fresh = found.filter((m) => !state.alerted[m.p.id]);
+      fresh.forEach((m) => { state.alerted[m.p.id] = now; });
+      // A full check replaces the match list. A quick one only refreshes the listings it re-read, so
+      // matches from the last full check stay until the next one (sold items drop out then at the latest).
+      const byId = new Map(full ? [] : view.matches.map((m) => [m.id, m]));
+      for (const id of pool.keys()) byId.delete(id);
+      for (const { p, rule, note } of found) byId.set(p.id, { ...slim(p), rule: rule.label, note, found: state.alerted[p.id] });
+      view.matches = [...byId.values()].sort((a, b) => (b.found || 0) - (a.found || 0) || b.id - a.id);
+      const feed = updateFeed(latest, pool, new Map(found.map((m) => [m.p.id, m.rule.label])), now);
+      saveView();
+      status = { last: new Date(), errors, requests, full, ...feed, standby: false, blocked: false, offline: false };
+      state.lastCheck = now; save();
+      if (fresh.length) {
+        alertUser(fresh);                       // alert first: adding to the cart can take a while
+        autoCart(fresh).catch((e) => console.warn('[BFA watcher] auto-cart stopped:', e));
       }
-      status = { last: new Date(), scanned: pool.size, errors, requests, full, newCount: prevSeen.size ? newCount : null, standby: false, blocked: false, offline: false };
-      state.lastCheck = Date.now(); save();
-      if (fresh.length) { render(); await autoCart(fresh); alertUser(fresh); }
-      render();
     } finally {
       running = false;
       lastDone = Date.now();
+      render();
     }
   }
 
@@ -560,6 +591,18 @@
   //  2. The Store API cart endpoint
   //  3. Loading /cart/?add-to-cart=ID in a hidden frame, like opening the link yourself
   // Adding to a cart does not hold stock: whoever checks out first gets the item.
+  const SOLD_RE = /sold|out of stock|not enough|cannot be purchased|could not be added|no longer available/i;
+  const IN_CART_RE = /already (have|in)|cannot add another/i;      // "…you already have 1 in your cart"
+
+  // A cart or checkout page: null while it isn't one yet (e.g. the site's check page), otherwise
+  // whether the shop showed an error.
+  function readCartPage(d) {
+    if (!d?.querySelector?.('.woocommerce, .wc-block-cart, .wc-block-checkout, body.woocommerce-cart, body.woocommerce-checkout')) return null;
+    const err = d.querySelector('.woocommerce-error, .wc-block-components-notice-banner.is-error');
+    const why = err ? err.textContent.trim().replace(/\s+/g, ' ').slice(0, 160) : '';
+    return !why || IN_CART_RE.test(why) ? { ok: true } : { ok: false, why };
+  }
+
   const CART_METHODS = {
     async ajax(id) {
       const tpl = window.wc_add_to_cart_params?.wc_ajax_url || '/?wc-ajax=%%endpoint%%';
@@ -599,13 +642,9 @@
         const done = (r) => { clearTimeout(t); f.remove(); resolve(r); };
         const t = setTimeout(() => done({ ok: false, why: 'cart page did not load in 25 s' }), 25000);
         f.onload = () => {
-          try {
-            const d = f.contentDocument;
-            if (!d || !d.querySelector('.woocommerce, .wc-block-cart, body.woocommerce-cart')) return; // check page; wait for redirect
-            const err = d.querySelector('.woocommerce-error, .wc-block-components-notice-banner.is-error');
-            if (err) return done({ ok: false, why: err.textContent.trim().slice(0, 120) });
-            done({ ok: true });
-          } catch { /* not readable yet */ }
+          let r = null;
+          try { r = readCartPage(f.contentDocument); } catch { /* not readable yet */ }
+          if (r) done(r);               // null: the site's check page; wait for its redirect
         };
         f.src = `/cart/?add-to-cart=${encodeURIComponent(id)}`;
         document.body.appendChild(f);
@@ -613,54 +652,179 @@
     },
   };
 
-  async function addToCart(p) {
+  const cartInfo = {};           // product id -> { s: 'queued' | 'adding' | 'checkout' | 'fail' | 'sold' | 'skip', why }
+  const cartJobs = new Map();    // product id -> add in progress: { promise, handoff }
+
+  // One add per item at a time: auto-cart and "Buy now" share it instead of adding the item twice.
+  function addToCart(p) {
+    let job = cartJobs.get(p.id);
+    if (job) return job.promise;
+    job = { handoff: false };
+    cartInfo[p.id] = { s: 'adding' };
+    job.promise = runCartMethods(p, job).then((r) => {
+      cartJobs.delete(p.id);
+      if (r.ok) delete cartInfo[p.id];
+      else if (!job.handoff) cartInfo[p.id] = { s: r.sold ? 'sold' : 'fail', why: r.why };
+      render();
+      return r;
+    });
+    cartJobs.set(p.id, job);
+    render();
+    return job.promise;
+  }
+
+  async function runCartMethods(p, job) {
     const order = Object.keys(CART_METHODS);
     if (state.cartMethod && order.includes(state.cartMethod)) order.unshift(...order.splice(order.indexOf(state.cartMethod), 1));
-    let last = 'no method worked';
+    let last = 'no method worked', sold = false;
     for (const m of order) {
+      if (job.handoff) { last = 'handed over to the checkout page'; break; }   // "Buy now" adds it there instead
       try {
         const r = await CART_METHODS[m](p.id);
-        if (r.ok) {
+        if (r.ok || IN_CART_RE.test(r.why)) {
           if (state.cartMethod !== m) { state.cartMethod = m; console.info(`[BFA watcher] add-to-cart works via: ${m}`); }
           state.carted[p.id] = Date.now(); save();
           return { ok: true, method: m };
         }
         last = `${m}: ${r.why}`;
-        if (/sold|out of stock|not enough|cannot be purchased|could not be added/i.test(r.why)) break; // item is gone; other methods won't help
-      } catch (e) { last = `${m}: ${e.message}`; }
+        if (SOLD_RE.test(r.why)) { sold = true; break; }      // the item is gone; other methods won't help
+      } catch (e) { last = `${m}: ${e.name === 'AbortError' ? 'no answer in time' : e.message}`; }
     }
     console.warn(`[BFA watcher] could not add ${p.id} to cart (${last})`);
-    return { ok: false, why: last };
+    return { ok: false, sold, why: last };
   }
 
   async function autoCart(fresh) {
     const cfg = SETTINGS.autoCart || {};
     if (!cfg.enabled) return;
-    let added = 0;
+    // Queue them all first so every match shows its cart status straight away, then add one at a time.
+    const queue = [];
     for (const m of fresh) {
-      if (added >= (cfg.maxPerCheck ?? 5)) { m.cart = 'skipped: per-check limit reached'; continue; }
-      if (m.rule.autoCart === false) continue;
-      if (cfg.maxPrice != null && money(m.p, 'price') > cfg.maxPrice) { m.cart = 'skipped: above auto-cart price limit'; continue; }
-      if (state.carted[m.p.id]) { m.cart = 'in cart'; continue; }
+      const id = m.p.id;
+      if (m.rule.autoCart === false || state.carted[id] || cartInfo[id]) continue;   // opted out, or already handled
+      if (cfg.maxPrice != null && money(m.p, 'price') > cfg.maxPrice) { cartInfo[id] = { s: 'skip', why: 'above your auto-cart price limit' }; continue; }
+      cartInfo[id] = { s: 'queued' };
+      queue.push(m);
+    }
+    render();
+    let added = 0;
+    for (const m of queue) {
+      const id = m.p.id;
+      if (cartInfo[id]?.s !== 'queued') continue;           // "Buy now" took it over
+      if (added >= (cfg.maxPerCheck ?? 5)) { cartInfo[id] = { s: 'skip', why: 'auto-cart limit for one check reached' }; continue; }
       const r = await addToCart(m.p);
-      m.cart = r.ok ? 'in cart' : `not added: ${r.why}`;
       if (r.ok) added++;
       await sleep(800);
     }
+    render();
+  }
+
+  // ---------- one-click buy ----------
+  // "Buy now", and clicking a desktop alert, open checkout in a new tab with the item in your cart,
+  // so this tab keeps watching:
+  //  - already in the cart: straight to checkout
+  //  - an auto-add still running: wait for it rather than adding the item twice
+  //  - otherwise the tab opens /checkout/?add-to-cart=ID and the shop adds the item while it builds
+  //    the checkout page: one slow page load instead of two
+  const checkoutUrl = (id) => new URL(id == null ? '/checkout/' : `/checkout/?add-to-cart=${encodeURIComponent(id)}`, location.origin).href;
+  const lastBuy = {};
+
+  function buyNow(item) {
+    const id = item.id;
+    if (Date.now() - (lastBuy[id] || 0) < 3000) return;          // double click
+    lastBuy[id] = Date.now();
+    // Open the tab now, inside the click: browsers block tabs opened after a wait.
+    let w = null;
+    try { w = window.open('', '_blank'); } catch {}
+    const go = (url) => {
+      if (!w) { window.focus(); location.href = url; return; }   // pop-ups blocked: use this tab
+      if (w.closed) return;                                      // you closed it
+      try { w.location.replace(url); } catch { try { w.location.href = url; } catch {} }
+    };
+    if (state.carted[id] || cartInfo[id]?.s === 'checkout') {
+      holdingPage(w, 'Opening checkout…', item.name);
+      go(checkoutUrl());
+      return;
+    }
+    holdingPage(w, 'Adding to your cart…', item.name);
+    const viaCheckout = () => {
+      cartInfo[id] = { s: 'checkout' };
+      go(checkoutUrl(id));
+      if (w) watchCheckoutTab(w, id);
+      render();
+    };
+    const job = cartJobs.get(id);
+    if (!job) { viaCheckout(); return; }
+    job.handoff = true;                     // let it finish the attempt in flight, then stop
+    job.promise.then((r) => (r.ok ? go(checkoutUrl()) : viaCheckout()));
+  }
+
+  // What the new tab shows while the shop answers.
+  function holdingPage(w, title, name) {
+    try {
+      const d = w.document;
+      d.title = title;
+      d.body.style.cssText = 'margin:0;font:18px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1E2A44;background:#fff';
+      d.body.innerHTML = '<div style="padding:56px 28px;max-width:680px"><div style="font-size:26px;font-weight:700"></div>'
+        + '<div style="margin-top:8px"></div><div style="margin-top:20px;color:#5B6477;font-size:15px">'
+        + 'When the shop is busy this takes a few seconds. This tab moves on to checkout by itself.</div></div>';
+      const [h, n] = d.body.firstElementChild.children;
+      h.textContent = title;
+      n.textContent = name || '';
+    } catch {}
+  }
+
+  // Watch the checkout tab until the shop has answered: note whether the item went in, and drop
+  // ?add-to-cart= from the address so reloading checkout doesn't add it again.
+  function watchCheckoutTab(w, id) {
+    const t0 = Date.now();
+    const giveUp = () => { clearInterval(iv); if (cartInfo[id]?.s === 'checkout') delete cartInfo[id]; render(); };
+    const iv = setInterval(() => {
+      let d;
+      try {
+        if (w.closed || Date.now() - t0 > 3 * 60000) return giveUp();
+        if (w.location.href === 'about:blank') return;          // still loading
+        d = w.document;
+      } catch { return giveUp(); }                              // left the site (payment page or error)
+      if (d.readyState === 'loading') return;
+      const r = readCartPage(d);
+      if (!r) return;                                           // the site's check page: wait
+      clearInterval(iv);
+      try { stripAddToCart(w); } catch {}
+      if (r.ok) { state.carted[id] = Date.now(); save(); delete cartInfo[id]; }
+      else cartInfo[id] = { s: SOLD_RE.test(r.why) ? 'sold' : 'fail', why: r.why };
+      render();
+    }, 500);
+  }
+  function stripAddToCart(win) {
+    const u = new URL(win.location.href);
+    if (!u.searchParams.has('add-to-cart')) return;
+    u.searchParams.delete('add-to-cart');
+    u.searchParams.delete('quantity');
+    win.history.replaceState(win.history.state, '', u.href);
   }
 
   // ---------- alerts ----------
   let audio;
-  function beep() {
+  // Short two-tone beeps that keep going for `sec` seconds (SETTINGS.soundSec).
+  function beep(sec = SETTINGS.soundSec ?? 2) {
     if (!SETTINGS.sound) return;
     try {
       audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-      [0, 0.25, 0.5].forEach((t) => {
+      if (audio.state === 'suspended') audio.resume().catch(() => {});
+      const start = audio.currentTime + 0.05;
+      for (let i = 0; i * 0.25 < sec; i++) {
+        const t = start + i * 0.25;
         const o = audio.createOscillator(), g = audio.createGain();
-        o.frequency.value = 880; g.gain.value = 0.15;
+        o.type = 'square';
+        o.frequency.value = i % 2 ? 1320 : 880;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.1, t + 0.01);
+        g.gain.setValueAtTime(0.1, t + 0.14);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.17);
         o.connect(g).connect(audio.destination);
-        o.start(audio.currentTime + t); o.stop(audio.currentTime + t + 0.15);
-      });
+        o.start(t); o.stop(t + 0.18);
+      }
     } catch {}
   }
 
@@ -674,187 +838,537 @@
     addEventListener('focus', stopFlash);
   }
 
+  const canNotify = () => SETTINGS.desktopNotify && 'Notification' in window && Notification.permission === 'granted';
+
   function alertUser(fresh) {
     beep();
     flashTitle(fresh.length);
     console.log(`%c[BFA watcher] ${fresh.length} new match(es)`, 'font-weight:bold;color:#C8372D');
-    console.table(fresh.map(({ p, rule, note, cart }) => ({
+    console.table(fresh.map(({ p, rule, note }) => ({
       watch: rule.label, name: decode(p.name), price: money(p, 'price'),
-      mrp: money(p, 'regular_price'), off: discountPct(p) + '%', detail: note, cart: cart || '', link: p.permalink,
+      mrp: money(p, 'regular_price'), off: discountPct(p) + '%', detail: note, link: p.permalink,
     })));
-    if (SETTINGS.desktopNotify && 'Notification' in window && Notification.permission === 'granted') {
-      const show = fresh.slice(0, 4);
-      show.forEach(({ p, rule, note }) => {
-        const n = new Notification(`${rule.label}: ₹${money(p, 'price').toLocaleString('en-IN')} (${discountPct(p)}% off)`, {
-          body: `${decode(p.name).slice(0, 110)}\n${note}${state.carted[p.id] ? '\nAdded to your cart: open checkout to buy.' : ''}`,
-          icon: p.images?.[0]?.thumbnail, tag: 'bfa-' + p.id, requireInteraction: true,
+    if (minimized) setMin(false);                 // bring the match into view
+    if (prefs.tab !== 'matches') showTab('matches');
+    if (!canNotify()) return;
+    const show = fresh.slice(0, 4);
+    for (const { p, rule, note } of show) {
+      const item = slim(p);
+      try {
+        const n = new Notification(`${rule.label}: ₹${inr(item.price)} (${discountPct(p)}% off)`, {
+          body: `${item.name.slice(0, 110)}\n${note === 'match' ? '' : note + '\n'}Click to buy: puts it in your cart and opens checkout.`,
+          icon: item.img || undefined, tag: 'bfa-' + p.id, requireInteraction: true,
         });
-        n.onclick = () => { window.open(state.carted[p.id] ? '/checkout/' : p.permalink, '_blank'); n.close(); };
-      });
-      if (fresh.length > show.length) new Notification(`BuyFromAuction: ${fresh.length - show.length} more match(es)`, { body: 'Open the watcher panel to see all.' });
+        n.onclick = (e) => { e.preventDefault(); n.close(); buyNow(item); };
+      } catch (e) { console.warn('[BFA watcher] desktop alert failed:', e); }
+    }
+    if (fresh.length > show.length) {
+      try { new Notification(`BuyFromAuction: ${fresh.length - show.length} more match(es)`, { body: 'Open the watcher panel to see them all.', tag: 'bfa-more' }); } catch {}
     }
   }
 
+  function testAlert() {
+    beep();
+    if (!canNotify()) return;
+    try {
+      const n = new Notification('Test alert: Deal watcher', {
+        body: 'A real alert looks like this. Clicking it puts the item in your cart and opens checkout.', tag: 'bfa-test',
+      });
+      n.onclick = () => { window.focus(); n.close(); };
+    } catch (e) { console.warn('[BFA watcher] desktop alert failed:', e); }
+  }
+
   // ===================================================================
-  // 4. On-page panel
+  // 4. On-page panel (in a shadow root, so the shop's styles can't reach it)
   // ===================================================================
   const css = `
-  #bfa-w{--ink:#1E2A44;--paper:#FFFFFF;--line:#D9DEE8;--muted:#5B6477;--stamp:#C8372D;--gold:#B7851A;
-    position:fixed;right:16px;bottom:16px;z-index:2147483647;width:min(400px,calc(100vw - 32px));
-    font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--paper);
-    border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(30,42,68,.22);overflow:hidden}
-  @media (prefers-color-scheme:dark){#bfa-w{--ink:#E8ECF4;--paper:#18202F;--line:#2E3A50;--muted:#9AA4B8;--gold:#E2B33C}}
-  #bfa-w *{box-sizing:border-box}
-  #bfa-w header{display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--ink);color:var(--paper)}
-  @media (prefers-color-scheme:dark){#bfa-w header{background:#0F1522;color:#E8ECF4}}
-  #bfa-w header strong{font-size:14px;flex:1}
-  #bfa-w button{font:inherit;font-size:12px;border:1px solid currentColor;background:transparent;color:inherit;
-    border-radius:6px;padding:3px 8px;cursor:pointer}
-  #bfa-w button:focus-visible,#bfa-w a:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
-  #bfa-w .st{padding:6px 12px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
-  #bfa-w .list{max-height:55vh;overflow:auto}
-  #bfa-w .it{display:grid;grid-template-columns:52px 1fr;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line)}
-  #bfa-w .it.new{box-shadow:inset 4px 0 0 var(--stamp)}
-  #bfa-w img{width:52px;height:52px;object-fit:cover;border-radius:6px;background:var(--line)}
-  #bfa-w .nm{font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-  #bfa-w .pr{margin-top:2px;font-size:15px;font-weight:700}
-  #bfa-w .pr s{font-weight:400;font-size:12px;color:var(--muted);margin-left:6px}
-  #bfa-w .pr em{font-style:normal;color:var(--gold);font-size:12px;margin-left:6px}
-  #bfa-w .meta{font-size:12px;color:var(--muted)}
-  #bfa-w .act{display:flex;gap:12px;margin-top:4px;font-size:12px}
-  #bfa-w .act a{color:var(--stamp);font-weight:600;text-decoration:none}
-  #bfa-w .act .ab{border-color:var(--stamp);color:var(--stamp);font-weight:600;padding:1px 8px}
-  #bfa-w .act .ok{color:#1E7A46;font-weight:600}
-  @media (prefers-color-scheme:dark){#bfa-w .act .ok{color:#5CC48A}}
-  #bfa-w header .co{color:inherit;font-size:12px;font-weight:600;text-decoration:underline;margin-right:2px}
-  #bfa-w .empty{padding:14px 12px;color:var(--muted);font-size:13px}
-  #bfa-w .note{padding:8px 12px;font-size:12px;color:var(--stamp);border-bottom:1px solid var(--line)}
-  #bfa-w .cfg{padding:10px 12px;border-bottom:1px solid var(--line);font-size:12px;display:grid;gap:7px}
-  #bfa-w .cfg label{display:flex;align-items:center;gap:6px}
-  #bfa-w .cfg input[type=number]{width:62px}
-  #bfa-w .cfg input[type=text]{flex:1;min-width:0}
-  #bfa-w .cfg input{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:5px;padding:2px 5px}
-  #bfa-w .cfg .row{display:flex;align-items:center;gap:8px}
-  #bfa-w .cfg .hint{color:var(--muted)}
-  #bfa-w.min .st,#bfa-w.min .list,#bfa-w.min .cfg{display:none}`;
+  :host{all:initial}
+  [hidden]{display:none!important}
+  *,*::before,*::after{box-sizing:border-box}
+  .panel{--ink:#1E2A44;--paper:#FFFFFF;--soft:#F2F4F8;--line:#DCE1EA;--muted:#556074;--accent:#C8372D;--accent-text:#B3261E;
+    --good:#1B6E3F;--bad:#B42318;--warn-bg:#FFF3D1;--warn-ink:#704600;--head:#1E2A44;--head-ink:#FFFFFF;--hit:rgba(200,55,45,.10);
+    position:fixed;right:16px;bottom:16px;z-index:2147483647;display:flex;flex-direction:column;
+    width:min(420px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:hidden;
+    font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--paper);
+    border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 36px rgba(15,23,42,.28);text-align:left;-webkit-font-smoothing:antialiased;
+    color-scheme:light}
+  @media (prefers-color-scheme:dark){.panel{--ink:#E8ECF4;--paper:#151C2A;--soft:#1E2738;--line:#2E3A50;--muted:#A3AEC2;--accent-text:#FF8A80;
+    --good:#62D394;--bad:#FF8A80;--warn-bg:#3A2E12;--warn-ink:#F4CD72;--head:#0C121E;--head-ink:#E8ECF4;--hit:rgba(255,138,128,.14);color-scheme:dark}}
+  .panel.big{top:16px;width:min(600px,calc(100vw - 32px))}
+  .panel.min{width:min(340px,calc(100vw - 32px))}
+  .panel.min .body{display:none}
+  .body{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
+  header{display:flex;align-items:center;gap:8px;padding:9px 10px 9px 14px;background:var(--head);color:var(--head-ink)}
+  .title{font-weight:700;white-space:nowrap}
+  .sum{flex:1;min-width:0;font-size:13px;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dot{flex:none;width:10px;height:10px;border-radius:50%;background:#9AA3B2}
+  .dot.live{background:#3DD68C;box-shadow:0 0 0 3px rgba(61,214,140,.22)}
+  .dot.warn{background:#F0B429}
+  .dot.bad{background:#FF5A4E}
+  .dot.busy{animation:pulse .9s ease-in-out infinite}
+  @keyframes pulse{50%{opacity:.3}}
+  @media (prefers-reduced-motion:reduce){.dot.busy{animation:none}}
+  .hbtn{font:inherit;font-size:13px;font-weight:600;color:inherit;background:transparent;border:1px solid rgba(255,255,255,.4);border-radius:7px;padding:3px 10px;cursor:pointer}
+  .hbtn:hover{background:rgba(255,255,255,.12)}
+  .status{padding:12px 14px;border-bottom:1px solid var(--line)}
+  .state{font-size:17px;font-weight:700;line-height:1.3}
+  .sub{margin-top:3px;font-size:14px;color:var(--muted)}
+  .controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
+  .every{display:inline-flex;align-items:center;gap:6px;margin-right:auto;font-size:14px}
+  .every input{width:66px;font:inherit;font-size:15px;font-weight:700;text-align:center;color:var(--ink);background:var(--paper);
+    border:1px solid var(--line);border-radius:7px;padding:4px 6px}
+  .every input.ok{border-color:var(--good);box-shadow:0 0 0 3px rgba(27,110,63,.2)}
+  .btn{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:14px;font-weight:600;line-height:1.2;white-space:nowrap;
+    color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer;text-decoration:none}
+  .btn:hover{border-color:var(--muted)}
+  .btn.primary{color:#fff;background:var(--accent);border-color:var(--accent)}
+  .btn.primary:hover{filter:brightness(1.1)}
+  .btn.big{font-size:15px;padding:9px 16px}
+  .btn.sm{font-size:13px;padding:5px 10px}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .alerts{display:flex;align-items:center;gap:10px;padding:8px 14px;font-size:13px;color:var(--muted);border-bottom:1px solid var(--line)}
+  .alerts .msg{flex:1}
+  .alerts.off{background:var(--warn-bg);color:var(--warn-ink);font-weight:600}
+  .note{padding:8px 14px;font-size:13px;font-weight:600;background:var(--warn-bg);color:var(--warn-ink);border-bottom:1px solid var(--line)}
+  .tabs{display:flex;border-bottom:1px solid var(--line)}
+  .tab{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;font:inherit;font-size:14px;font-weight:600;color:var(--muted);
+    background:transparent;border:0;border-bottom:3px solid transparent;padding:10px 8px 8px;cursor:pointer}
+  .tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
+  .count{font-size:12px;font-weight:700;color:var(--ink);background:var(--soft);border-radius:999px;padding:1px 8px}
+  .count.hot{color:#fff;background:var(--accent)}
+  .count:empty{display:none}
+  .lists{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
+  .list{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none}
+  .panel:not(.big) .list{max-height:min(50vh,460px)}
+  .empty{padding:18px 14px;font-size:14px;color:var(--muted)}
+  .empty b{display:block;margin-bottom:4px;color:var(--ink)}
+  .empty .tags{margin-top:8px}
+  .jump{position:absolute;top:36px;left:50%;transform:translateX(-50%);z-index:3;font:inherit;font-size:13px;font-weight:700;color:#fff;
+    background:var(--accent);border:0;border-radius:999px;padding:5px 14px;box-shadow:0 4px 14px rgba(0,0,0,.25);cursor:pointer}
+  .card{display:grid;grid-template-columns:72px 1fr;gap:12px;padding:14px;border-bottom:1px solid var(--line)}
+  .card.new{background:linear-gradient(90deg,var(--hit),transparent 70%);box-shadow:inset 4px 0 0 var(--accent)}
+  .thumb{display:block;width:72px;height:72px;object-fit:cover;border-radius:8px;background:var(--soft);color:transparent}
+  .row .thumb{width:52px;height:52px}
+  .info{min-width:0}
+  .tags{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+  .tags:empty{display:none}
+  .card .tags{margin-bottom:4px}
+  .row .tags{margin-top:4px}
+  .tag{font-weight:700;color:var(--ink);background:var(--soft);border-radius:999px;padding:1px 8px}
+  .tag.new{color:#fff;background:var(--accent)}
+  .tag.hit{color:var(--accent-text);background:var(--hit)}
+  .tag.in{color:var(--good)}
+  .tag.warn{color:var(--warn-ink);background:var(--warn-bg)}
+  .tag.bad{color:var(--bad)}
+  .nm{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:15px;font-weight:600;line-height:1.35}
+  .row .nm{font-size:14px;font-weight:500}
+  .pr{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin-top:3px}
+  .pr b{font-size:20px}
+  .row .pr b{font-size:16px}
+  .pr s{font-size:13px;color:var(--muted)}
+  .off{font-size:13px;font-weight:700;color:var(--good)}
+  .cart{margin-top:6px;font-size:13px;font-weight:600;color:var(--muted)}
+  .cart.in{color:var(--good)}
+  .cart.warn{color:var(--warn-ink)}
+  .cart.bad{color:var(--bad)}
+  .act{display:flex;align-items:center;gap:14px;margin-top:10px}
+  .act a{font-size:13px;color:var(--muted);white-space:nowrap}
+  .act .found{margin-left:auto;font-size:12px;color:var(--muted);white-space:nowrap}
+  .batch{position:sticky;top:0;z-index:2;padding:6px 14px;font-size:12px;font-weight:700;color:var(--muted);background:var(--soft);border-bottom:1px solid var(--line)}
+  .row{display:grid;grid-template-columns:52px 1fr auto;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
+  .row.recent{box-shadow:inset 4px 0 0 var(--accent)}
+  .row.gone{opacity:.55}
+  .side{display:flex;flex-direction:column;align-items:flex-end;gap:6px;font-size:12px}
+  .side a{color:var(--muted)}`;
 
-  let root;
-  function mount() {
-    if (document.getElementById('bfa-w')) document.getElementById('bfa-w').remove();
-    const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
-    root = document.createElement('div'); root.id = 'bfa-w';
-    root.innerHTML = `<header><strong>Deal watcher</strong>
-      <a class="co" href="/checkout/" target="_blank" rel="noopener">Checkout</a><button data-a="alerts">Enable alerts</button><button data-a="scan">Check now</button><button data-a="cfg">Pace</button><button data-a="min">Hide</button></header>
+  const PANEL_HTML = `
+  <div class="panel" role="complementary" aria-label="Deal watcher">
+    <header>
+      <span class="dot" aria-hidden="true"></span>
+      <span class="title">Deal watcher</span>
+      <span class="sum"></span>
+      <button class="hbtn" data-a="big" type="button">Expand</button>
+      <button class="hbtn" data-a="min" type="button">Hide</button>
+    </header>
+    <div class="body">
+      <section class="status">
+        <div class="state"></div>
+        <div class="sub"></div>
+        <div class="controls">
+          <label class="every">Check every <input type="number" min="${MIN_INTERVAL_SEC}" max="3600" step="1" inputmode="numeric"
+            title="Seconds between checks (${MIN_INTERVAL_SEC} at the fastest). Empty it for the default, ${DEFAULT_INTERVAL_SEC}."> sec</label>
+          <button class="btn" data-a="scan" type="button">Check now</button>
+          <a class="btn" href="/checkout/" target="_blank" rel="noopener">Checkout</a>
+        </div>
+      </section>
+      <div class="alerts"><span class="msg"></span><button class="btn sm" data-a="alerts" type="button"></button></div>
       <div class="note" hidden></div>
-      <div class="cfg" hidden>
-        <label>Check every <input name="intervalSec" type="number" min="5" max="3600" step="1"> sec</label>
-        <label><input name="idleEnabled" type="checkbox"> Slow down while the shop is quiet</label>
-        <label>after <input name="afterMin" type="number" min="1" max="240" step="1"> min with nothing new</label>
-        <label>steps <input name="stepsMin" type="text" inputmode="numeric" placeholder="1, 2, 4, 8, 16, 30"> min</label>
-        <div class="row"><button data-a="save">Save</button><button data-a="defaults">Defaults</button><span class="hint"></span></div>
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" data-tab="matches" type="button">Matches <span class="count"></span></button>
+        <button class="tab" role="tab" data-tab="feed" type="button">New listings <span class="count"></span></button>
       </div>
-      <div class="st"></div><div class="list"></div>`;
-    root.addEventListener('click', (e) => {
-      const btn = e.target.closest('button');
-      const a = btn?.dataset.a;
-      if (a === 'scan') { idleStep = 0; stepAt = Date.now(); tick({ full: true }); }
-      if (a === 'cfg') { const c = root.querySelector('.cfg'); c.hidden = !c.hidden; if (!c.hidden) fillCfg(); }
-      if (a === 'save') saveCfg(readCfg());
-      if (a === 'defaults') saveCfg(DEFAULT_TUNING);
-      if (a === 'cart') {
-        const m = current.find((x) => String(x.p.id) === btn.dataset.id);
-        if (m) { btn.disabled = true; btn.textContent = 'Adding…'; addToCart(m.p).then((r) => { m.cart = r.ok ? 'in cart' : `not added: ${r.why}`; render(); }); }
-      }
-      if (a === 'min') { root.classList.toggle('min'); e.target.textContent = root.classList.contains('min') ? 'Show' : 'Hide'; }
-      if (a === 'alerts') {
-        beep();                                   // unlocks sound for this tab
-        if ('Notification' in window) Notification.requestPermission().then(render);
-      }
-    });
-    document.body.appendChild(root);
+      <div class="lists">
+        <div class="list" data-list="matches" role="tabpanel" aria-label="Matches"></div>
+        <div class="list" data-list="feed" role="tabpanel" aria-label="New listings" hidden></div>
+        <button class="jump" data-a="top" type="button" hidden></button>
+      </div>
+    </div>
+  </div>`;
+
+  const esc = (s) => decode(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : '');
+  const inr = (n) => Number(n || 0).toLocaleString('en-IN');
+  const offPct = (x) => (x.mrp > x.price && x.mrp > 0 ? Math.round((1 - x.price / x.mrp) * 100) : 0);
+  const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+  const clock = (t, sec = false) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', ...(sec ? { second: '2-digit' } : {}) });
+  const when = (t, sec = false) => (new Date(t).toDateString() === new Date().toDateString()
+    ? clock(t, sec)
+    : new Date(t).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }));
+  const untilTxt = (t) => {
+    const s = Math.round((t - Date.now()) / 1000);
+    return s <= 1 ? 'now' : s < 90 ? `in ${s} s` : s < 3600 ? `in ${Math.round(s / 60)} min` : `at ${clock(t)}`;
+  };
+  const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+  const isNewMatch = (m) => m.found && Date.now() - m.found < 10 * 60000;
+  const thumb = (src) => (safeUrl(src) ? `<img class="thumb" src="${esc(src)}" alt="" loading="lazy">` : '<div class="thumb"></div>');
+
+  let host = null, ui = null, savedFlash = null;
+  function mount() {
+    document.getElementById('bfa-w')?.remove();
+    host = document.createElement('div');
+    host.id = 'bfa-w';
+    host.setAttribute('style', 'all:initial !important');
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `<style>${css}</style>${PANEL_HTML}`;
+    const $ = (s) => root.querySelector(s);
+    ui = {
+      panel: $('.panel'), dot: $('.dot'), sum: $('.sum'), state: $('.state'), sub: $('.sub'), sec: $('.every input'),
+      alerts: $('.alerts'), alertsMsg: $('.alerts .msg'), alertsBtn: $('.alerts .btn'), note: $('.note'),
+      tabs: [...root.querySelectorAll('.tab')], matches: $('[data-list="matches"]'), feed: $('[data-list="feed"]'),
+      jump: $('.jump'), bigBtn: $('[data-a="big"]'), minBtn: $('[data-a="min"]'),
+    };
+    matchesHtml = null; feedIds = []; feedRowHtml.clear();
+    ui.sec.value = SETTINGS.intervalSec;
+    root.addEventListener('click', onPanelClick);
+    ui.sec.addEventListener('change', () => setIntervalSec(ui.sec.value));
+    ui.sec.addEventListener('keydown', (e) => { if (e.key === 'Enter') ui.sec.blur(); });
+    ui.feed.addEventListener('scroll', () => { if (unseenAbove && ui.feed.scrollTop < 8) { unseenAbove = 0; renderJump(); } }, { passive: true });
+    document.body.appendChild(host);
+    applyLayout();
+    showTab(prefs.tab, true);
   }
 
-  const cfgEl = (name) => root.querySelector(`.cfg [name="${name}"]`);
-  function fillCfg() {
-    cfgEl('intervalSec').value = SETTINGS.intervalSec;
-    cfgEl('idleEnabled').checked = !!SETTINGS.idleBackoff.enabled;
-    cfgEl('afterMin').value = SETTINGS.idleBackoff.afterMin;
-    cfgEl('stepsMin').value = (SETTINGS.idleBackoff.stepsMin || []).join(', ');
-  }
-  const clamp = (v, lo, hi, fallback) => (Number.isFinite(+v) && +v ? Math.min(hi, Math.max(lo, +v)) : fallback);
-  function readCfg() {
-    const steps = cfgEl('stepsMin').value.split(/[,\s]+/).map(Number).filter((n) => n > 0 && n <= 720);
-    return {
-      intervalSec: clamp(cfgEl('intervalSec').value, 5, 3600, SETTINGS.intervalSec),
-      idleBackoff: {
-        enabled: cfgEl('idleEnabled').checked,
-        afterMin: clamp(cfgEl('afterMin').value, 1, 240, SETTINGS.idleBackoff.afterMin),
-        stepsMin: steps.length ? [...new Set(steps)].sort((a, b) => a - b) : DEFAULT_TUNING.idleBackoff.stepsMin,
-      },
-    };
-  }
-  function saveCfg(tuning) {
-    state.tuning = JSON.parse(JSON.stringify(tuning)); save();
-    applyTuning(state.tuning);
-    idleStep = 0; stepAt = Date.now();
-    schedule(Math.max(1000, nextDelay() - (Date.now() - lastDone)));
-    if (root) {
-      fillCfg();
-      const hint = root.querySelector('.cfg .hint');
-      if (hint) hint.textContent = `Saved at ${new Date().toLocaleTimeString()}`;
+  function onPanelClick(e) {
+    const el = e.target.closest('[data-a], [data-tab]');
+    if (!el) return;
+    if (el.dataset.tab) { showTab(el.dataset.tab); return; }
+    switch (el.dataset.a) {
+      case 'scan': tick({ full: true }); break;
+      case 'min': setMin(!minimized); break;
+      case 'big': prefs.big = !prefs.big; savePrefs(); applyLayout(); break;
+      case 'alerts': alertsAction(el.dataset.kind); break;
+      case 'top': ui.feed.scrollTo({ top: 0, behavior: 'smooth' }); unseenAbove = 0; renderJump(); break;
+      case 'buy': { const item = findItem(el.dataset.id); if (item) buyNow(item); break; }
     }
+  }
+  const findItem = (id) => view.matches.find((m) => String(m.id) === id) || view.feed.find((f) => String(f.id) === id);
+
+  // The seconds box: applies at once, and the next check moves to the new pace.
+  function setIntervalSec(raw) {
+    const n = Math.round(Number(raw));
+    const sec = String(raw).trim() === '' || !(n > 0) ? DEFAULT_INTERVAL_SEC : Math.min(3600, Math.max(MIN_INTERVAL_SEC, n));
+    SETTINGS.intervalSec = sec;
+    if (sec === DEFAULT_INTERVAL_SEC) delete state.intervalSec; else state.intervalSec = sec;
+    save();
+    if (ui) {
+      ui.sec.value = sec;
+      ui.sec.classList.add('ok');
+      clearTimeout(savedFlash);
+      savedFlash = setTimeout(() => ui?.sec.classList.remove('ok'), 1500);
+    }
+    if (!running && !stopped && windowAt()) schedule(Math.max(1000, nextDelay() - (Date.now() - lastDone)));
     render();
   }
 
-  const esc = (s) => decode(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function applyLayout() {
+    if (!ui) return;
+    ui.panel.classList.toggle('min', minimized);
+    ui.panel.classList.toggle('big', !!prefs.big && !minimized);
+    ui.minBtn.textContent = minimized ? 'Show' : 'Hide';
+    ui.bigBtn.textContent = prefs.big ? 'Smaller' : 'Expand';
+    ui.bigBtn.hidden = minimized;
+  }
+  function setMin(min) {
+    if (min) rememberFeedPlace();
+    minimized = min; prefs.min = min; savePrefs();
+    applyLayout();
+    if (!min) restoreFeedPlace();
+    render();
+  }
+  function showTab(tab, initial = false) {
+    if (!ui) return;
+    if (tab !== 'feed') tab = 'matches';
+    if (!initial && tab !== 'feed') rememberFeedPlace();
+    prefs.tab = tab; savePrefs();
+    ui.tabs.forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+    ui.matches.hidden = tab !== 'matches';
+    ui.feed.hidden = tab !== 'feed';
+    if (tab === 'feed') restoreFeedPlace();
+    render();
+  }
+
+  // ---------- rendering ----------
   function render() {
-    if (!root) return;
-    const st = root.querySelector('.st');
+    if (!ui) return;
+    if (feedShown() && !document.hidden && view.feed[0]?.t > prefs.feedSeen) { prefs.feedSeen = view.feed[0].t; savePrefs(); }
+    renderStatus();
+    renderAlerts();
+    renderNote();
+    renderMatches();
+    renderFeed();
+    renderTabs();
+    renderJump();
+  }
+
+  function renderStatus() {
+    const win = windowAt();
+    const next = nextAt ? untilTxt(nextAt) : 'soon';
+    let tone = 'live', title, sub;
+    if (status.standby) {
+      tone = 'idle'; title = 'Standing by';
+      sub = 'Another buyfromauction.in tab is doing the checks; this one shows the same results.';
+    } else if (!win && !running) {
+      tone = 'idle'; title = `Asleep until ${new Date(nextAt || nextWindowStart()).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
+      sub = `Watch hours are ${hoursSummary()}. "Check now" still works.`;
+    } else if (status.offline && !running) {
+      tone = 'warn'; title = 'No connection to the shop';
+      sub = `Trying again ${next}, or as soon as the connection is back.`;
+    } else if (status.blocked && !running) {
+      tone = 'bad'; title = 'The shop is refusing requests';
+      sub = `It answered HTTP 403. Trying again ${next}. BFA.probe() in the console shows what it allows.`;
+    } else {
+      title = `Watching · every ${SETTINGS.intervalSec} sec`;
+      sub = `${running ? 'Checking now…' : `Next check ${next}`}${status.last ? ` · ${lastCheckTxt()}` : ''}`;
+    }
+    ui.dot.className = `dot ${tone}${running ? ' busy' : ''}`;
+    setText(ui.state, title);
+    setText(ui.sub, sub);
+    ui.sub.title = status.last ? `Last check at ${clock(status.last, true)}` : '';
+    const unread = feedUnread();
+    const counts = [view.matches.length && plural(view.matches.length, 'match', 'matches'), unread && `${unread} new`].filter(Boolean);
+    setText(ui.sum, minimized ? counts.join(' · ') || title : '');
+  }
+  function lastCheckTxt() {
+    const s = status;
+    const what = s.baseline ? `loaded the ${s.baseline} newest listings`
+      : `last check found ${s.added ? plural(s.added, 'new listing') : 'no new listings'}`;
+    return `${what}${s.errors ? `, ${plural(s.errors, 'request')} refused` : ''}`;
+  }
+
+  function alertsInfo() {
     const perm = 'Notification' in window ? Notification.permission : 'unsupported';
-    root.querySelector('[data-a="alerts"]').style.display = perm === 'granted' ? 'none' : '';
-    const nextTxt = nextAt ? new Date(nextAt).toLocaleTimeString() : 'soon';
+    const muted = SETTINGS.sound && navigator.userActivation && !navigator.userActivation.hasBeenActive;
+    if (SETTINGS.desktopNotify && perm === 'default')
+      return { off: true, kind: 'perm', btn: 'Turn on alerts', msg: 'Desktop alerts are off. Turn them on so a match pops up even when this tab is hidden.' };
+    if (muted)
+      return { off: true, kind: 'sound', btn: 'Turn on sound', msg: 'The alert sound stays muted until you click this page once (a browser rule).' };
+    if (SETTINGS.desktopNotify && perm === 'denied')
+      return { off: true, kind: 'test', btn: 'Test sound', msg: 'Desktop alerts are blocked for this site. Allow notifications from the icon left of the address bar.' };
+    const parts = [SETTINGS.sound && `${SETTINGS.soundSec ?? 2}-second sound`, canNotify() && 'desktop pop-up'].filter(Boolean);
+    return { off: false, kind: 'test', btn: 'Test alert', msg: parts.length ? `Alerts on: ${parts.join(' + ')}.` : 'Sound and desktop alerts are switched off in SETTINGS.' };
+  }
+  function renderAlerts() {
+    const a = alertsInfo();
+    ui.alerts.classList.toggle('off', a.off);
+    setText(ui.alertsMsg, a.msg);
+    setText(ui.alertsBtn, a.btn);
+    ui.alertsBtn.dataset.kind = a.kind;
+  }
+  function alertsAction(kind) {
+    if (kind === 'perm') { beep(0.5); Notification.requestPermission().then(render, render); }
+    else if (kind === 'sound') beep(0.5);        // the click itself unmutes; this confirms it
+    else testAlert();
+    setTimeout(render, 50);
+  }
+
+  function renderNote() {
     const notes = [];
     if (pausedNote && Date.now() < pausedUntil) notes.push(pausedNote);
     if (SETTINGS.autoCart?.enabled && document.body && !document.body.classList.contains('logged-in'))
-      notes.push('You are not logged in, so matches would go into a guest cart. Log in to buyfromauction.in in this tab.');
-    const noteEl = root.querySelector('.note');
-    noteEl.hidden = !notes.length;
-    noteEl.textContent = notes.join(' ');
-    const win = windowAt();
-    const pace = win && fmtEvery(Math.max(win.everyMin * 60000, idleMs()));
-    const paceTxt = win?.end ? ` Checking every ${pace} until ${win.end.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.` : '';
-    const quietTxt = idleStep && quietSince ? ` Quiet since ${new Date(quietSince).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}, so checks are slower; they speed up on the first change.` : '';
-    st.textContent = !win && !running
-      ? `Outside watch hours (${hoursSummary()}). Sleeping until ${new Date(nextAt || nextWindowStart()).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}. "Check now" still works.`
-      : status.standby
-      ? 'Standing by: another buyfromauction.in tab is already checking.'
-      : status.offline
-        ? `No connection to the shop (offline or not answering). Retrying at ${nextTxt}, or as soon as the connection is back.`
-      : status.blocked
-        ? `The site refused every request (HTTP 403). Retrying at ${nextTxt}. Run BFA.probe() in the console to see which requests it allows.`
-      : status.last
-        ? `${status.full ? 'Full check' : 'Quick check'} at ${status.last.toLocaleTimeString()} (${status.requests} request${status.requests === 1 ? '' : 's'}${status.newCount != null ? `, ${status.newCount} new listing${status.newCount === 1 ? '' : 's'} since last check` : ''}): ${current.length} match${current.length === 1 ? '' : 'es'}` +
-          (status.errors ? `, ${status.errors} request(s) refused (see console)` : '') + `. Next check at ${nextTxt}.` + paceTxt + quietTxt
-        : 'First check running…';
-    const list = root.querySelector('.list');
-    if (!current.length) {
-      list.innerHTML = `<div class="empty">Nothing in stock matches yet. Watching: ${rules().map((r) => esc(r.label)).join(', ')}.</div>`;
+      notes.push("You're not logged in, so items go into a guest cart. Log in to buyfromauction.in in this tab.");
+    ui.note.hidden = !notes.length;
+    setText(ui.note, notes.join(' '));
+  }
+
+  function feedUnread() {
+    let n = 0;
+    for (const f of view.feed) { if (f.t <= prefs.feedSeen) break; if (!f.base) n++; }
+    return n;
+  }
+  function renderTabs() {
+    const [mc, fc] = ui.tabs.map((b) => b.querySelector('.count'));
+    setText(mc, view.matches.length ? String(view.matches.length) : '');
+    mc.classList.toggle('hot', view.matches.some(isNewMatch));
+    const unread = feedUnread();
+    setText(fc, unread ? `${unread} new` : '');
+    fc.classList.toggle('hot', unread > 0);
+  }
+
+  // Cart status, one line under a match.
+  function cartLine(id) {
+    if (state.carted[id]) return '<div class="cart in">✓ In your cart</div>';
+    const c = cartInfo[id];
+    if (!c) return '';
+    const tip = c.why ? ` title="${esc(c.why)}"` : '';
+    switch (c.s) {
+      case 'queued': return '<div class="cart">Waiting to go into your cart…</div>';
+      case 'adding': return '<div class="cart">Adding to your cart…</div>';
+      case 'checkout': return '<div class="cart">Checkout opened in a new tab.</div>';
+      case 'skip': return `<div class="cart"${tip}>Not added automatically (${esc(c.why)}). Buy now adds it.</div>`;
+      case 'sold': return `<div class="cart bad"${tip}>The shop wouldn't add it; it has probably sold.</div>`;
+      default: return `<div class="cart warn"${tip}>Couldn't add it automatically. Buy now adds it on the checkout page.</div>`;
+    }
+  }
+  // The same, as a small tag on a feed row.
+  function cartTag(id) {
+    if (state.carted[id]) return '<span class="tag in">✓ In your cart</span>';
+    const c = cartInfo[id];
+    if (!c) return '';
+    const tip = c.why ? ` title="${esc(c.why)}"` : '';
+    return {
+      queued: '<span class="tag">Adding to cart…</span>',
+      adding: '<span class="tag">Adding to cart…</span>',
+      checkout: '<span class="tag">Checkout opened</span>',
+      skip: `<span class="tag"${tip}>Not auto-added</span>`,
+      sold: `<span class="tag bad"${tip}>Probably sold</span>`,
+      fail: `<span class="tag warn"${tip}>Couldn't auto-add</span>`,
+    }[c.s] || '';
+  }
+
+  function matchCard(m) {
+    const off = offPct(m), id = esc(String(m.id)), fresh = isNewMatch(m);
+    return `<div class="card${fresh ? ' new' : ''}">${thumb(m.img)}<div class="info">`
+      + `<div class="tags">${fresh ? '<span class="tag new">NEW</span>' : ''}<span class="tag">${esc(m.rule)}</span>`
+      + `${m.note && m.note !== 'match' ? `<span>${esc(m.note)}</span>` : ''}</div>`
+      + `<div class="nm">${esc(m.name)}</div>`
+      + `<div class="pr"><b>₹${inr(m.price)}</b>${off ? `<s>₹${inr(m.mrp)}</s><span class="off">${off}% off</span>` : ''}</div>`
+      + cartLine(m.id)
+      + `<div class="act"><button class="btn primary big" data-a="buy" data-id="${id}" type="button">${state.carted[m.id] ? 'Go to checkout' : 'Buy now'}</button>`
+      + `${safeUrl(m.link) ? `<a href="${esc(m.link)}" target="_blank" rel="noopener">View listing</a>` : ''}`
+      + `${m.found ? `<span class="found">Found ${esc(when(m.found))}</span>` : ''}</div>`
+      + '</div></div>';
+  }
+
+  let matchesHtml = null;
+  function renderMatches() {
+    const html = view.matches.length
+      ? view.matches.map(matchCard).join('')
+      : `<div class="empty"><b>Nothing in stock matches yet.</b>Watching for:<div class="tags">${rules().map((r) => `<span class="tag">${esc(r.label)}</span>`).join('')}</div></div>`;
+    if (html !== matchesHtml) { ui.matches.innerHTML = html; matchesHtml = html; }
+  }
+
+  // ---------- new-listings screen ----------
+  // New rows are added above the old ones, which are never rebuilt (only a row whose price, stock or
+  // cart status changed is redrawn), and the list stays on the row you were reading.
+  function feedRow(f) {
+    const off = offPct(f), id = esc(String(f.id));
+    const recent = !f.base && Date.now() - f.t < 5 * 60000;
+    return `<div class="row${recent ? ' recent' : ''}${f.inStock ? '' : ' gone'}" data-id="${id}">${thumb(f.img)}`
+      + `<div class="info"><div class="nm">${esc(f.name)}</div>`
+      + `<div class="pr"><b>₹${inr(f.price)}</b>${off ? `<s>₹${inr(f.mrp)}</s><span class="off">${off}% off</span>` : ''}</div>`
+      + `<div class="tags">${f.match ? `<span class="tag hit">Match: ${esc(f.match)}</span>` : ''}${f.inStock ? '' : '<span class="tag">Sold out</span>'}${cartTag(f.id)}</div></div>`
+      + `<div class="side">${f.inStock ? `<button class="btn primary sm" data-a="buy" data-id="${id}" type="button">Buy now</button>` : ''}`
+      + `${safeUrl(f.link) ? `<a href="${esc(f.link)}" target="_blank" rel="noopener">View</a>` : ''}</div></div>`;
+  }
+  // Rows with a heading above each check's batch: "2:41:05 PM · 3 new".
+  function feedHtml(items, rows) {
+    let out = '';
+    items.forEach((f, i) => {
+      const prev = items[i - 1];
+      if (!prev || prev.t !== f.t || !!prev.base !== !!f.base) {
+        let n = 0;
+        while (items[i + n] && items[i + n].t === f.t && !!items[i + n].base === !!f.base) n++;
+        out += `<div class="batch">${esc(f.base ? `Already listed at ${when(f.t)}, when watching started` : `${when(f.t, true)} · ${n} new`)}</div>`;
+      }
+      out += rows[i];
+    });
+    return out;
+  }
+
+  let feedIds = [], feedPlace = null, unseenAbove = 0;
+  const feedRowHtml = new Map();
+  const feedShown = () => !!ui && !minimized && prefs.tab === 'feed';
+
+  function renderFeed() {
+    const box = ui.feed;
+    if (!view.feed.length) {
+      if (feedIds.length || !box.firstChild) {
+        box.innerHTML = '<div class="empty"><b>No listings yet.</b>Each check adds the listings that just arrived at the top. '
+          + 'The ones already here stay put, so you can scroll back through the day.</div>';
+      }
+      feedIds = []; feedRowHtml.clear();
       return;
     }
-    list.innerHTML = current.map(({ p, rule, note, fresh, cart }) => `
-      <div class="it${fresh ? ' new' : ''}">
-        <img src="${esc(p.images?.[0]?.thumbnail || '')}" alt="" loading="lazy">
-        <div>
-          <div class="nm">${esc(p.name)}</div>
-          <div class="pr">₹${money(p, 'price').toLocaleString('en-IN')}<s>₹${money(p, 'regular_price').toLocaleString('en-IN')}</s><em>${discountPct(p)}% off</em></div>
-          <div class="meta">${esc(rule.label)}: ${esc(note)}</div>
-          <div class="act"><a href="${esc(p.permalink)}" target="_blank" rel="noopener">Open listing</a>
-            ${state.carted[p.id]
-              ? '<span class="ok">In your cart</span>'
-              : `<button class="ab" data-a="cart" data-id="${p.id}">Add to cart</button>`}</div>
-          ${cart && !state.carted[p.id] ? `<div class="meta">${esc(cart)}</div>` : ''}
-        </div>
-      </div>`).join('');
+    const ids = view.feed.map((f) => String(f.id));
+    const anchor = feedShown() ? getAnchor(box) : null;
+    const k = feedIds.length ? ids.indexOf(feedIds[0]) : -1;
+    const fits = k >= 0 && feedIds.every((id, i) => i + k >= ids.length || ids[i + k] === id);
+    if (!fits) {
+      const rows = view.feed.map(feedRow);
+      box.innerHTML = feedHtml(view.feed, rows);
+      feedRowHtml.clear();
+      ids.forEach((id, i) => feedRowHtml.set(id, rows[i]));
+    } else {
+      if (k > 0) {
+        const top = view.feed.slice(0, k), rows = top.map(feedRow);
+        box.insertAdjacentHTML('afterbegin', feedHtml(top, rows));
+        top.forEach((f, i) => feedRowHtml.set(ids[i], rows[i]));
+        if (anchor || (!feedShown() && feedPlace)) unseenAbove += k;
+      }
+      const keep = new Set(ids), els = new Map();
+      box.querySelectorAll('.row').forEach((el) => {
+        if (keep.has(el.dataset.id)) els.set(el.dataset.id, el);
+        else { el.remove(); feedRowHtml.delete(el.dataset.id); }
+      });
+      view.feed.slice(k).forEach((f, i) => {
+        const id = ids[k + i], html = feedRow(f);
+        if (feedRowHtml.get(id) !== html) { els.get(id)?.insertAdjacentHTML('beforebegin', html); els.get(id)?.remove(); feedRowHtml.set(id, html); }
+      });
+      box.querySelectorAll('.batch').forEach((b) => { const n = b.nextElementSibling; if (!n || n.classList.contains('batch')) b.remove(); });
+    }
+    feedIds = ids;
+    if (anchor) restoreAnchor(box, anchor);
+  }
+
+  // Where you are in the feed: the first row in view and how far it sits from the top. Null at the
+  // very top, so new listings simply appear there.
+  function getAnchor(box) {
+    if (box.scrollTop < 8) return null;
+    const top = box.getBoundingClientRect().top;
+    for (const el of box.querySelectorAll('.row')) {
+      const r = el.getBoundingClientRect();
+      if (r.bottom > top + 30) return { id: el.dataset.id, off: r.top - top };
+    }
+    return null;
+  }
+  function restoreAnchor(box, a) {
+    const el = a && box.querySelector(`.row[data-id="${CSS.escape(a.id)}"]`);
+    if (el) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - a.off;
+  }
+  // A hidden list forgets its scroll position, so note the row you were on before hiding it.
+  function rememberFeedPlace() { if (feedShown()) feedPlace = getAnchor(ui.feed); }
+  function restoreFeedPlace() {
+    if (!feedShown()) return;
+    restoreAnchor(ui.feed, feedPlace);
+    feedPlace = null;
+    if (ui.feed.scrollTop < 8) unseenAbove = 0;
+    renderJump();
+  }
+  function renderJump() {
+    if (!ui) return;
+    const show = unseenAbove > 0 && feedShown();
+    ui.jump.hidden = !show;
+    if (show) setText(ui.jump, `↑ ${plural(unseenAbove, 'new listing')} above`);
   }
 
   // ===================================================================
@@ -869,23 +1383,19 @@
     },
     unwatch(id) { state.extraRules = state.extraRules.filter((r) => r.id !== id); save(); tick({ full: true }); return rules().map((r) => r.id); },
     rules,
-    matches: () => current.map(({ p, rule, note }) => ({ watch: rule.label, name: decode(p.name), price: money(p, 'price'), detail: note, link: p.permalink })),
-    scanNow: () => { idleStep = 0; stepAt = Date.now(); return tick({ full: true }); },
-    /** Read or change the pace, e.g. BFA.pace({ intervalSec: 15, idleBackoff: { stepsMin: [1, 5, 30] } }). */
-    pace(t) {
-      if (t) saveCfg({ intervalSec: t.intervalSec || SETTINGS.intervalSec, idleBackoff: { ...SETTINGS.idleBackoff, ...(t.idleBackoff || {}) } });
-      return {
-        intervalSec: SETTINGS.intervalSec,
-        idleBackoff: SETTINGS.idleBackoff,
-        checkingEvery: fmtEvery(Math.max((windowAt()?.everyMin ?? SETTINGS.intervalSec / 60) * 60000, idleMs())),
-        idleStep,
-      };
-    },
+    matches: () => view.matches.map((m) => ({ watch: m.rule, name: m.name, price: m.price, detail: m.note, link: m.link })),
+    feed: () => view.feed.map((f) => ({ seen: new Date(f.t).toLocaleString(), name: f.name, price: f.price, inStock: f.inStock, match: f.match || '', link: f.link })),
+    /** Empty the "New listings" screen; the next check starts it again from what's listed then. */
+    clearFeed() { view.feed = []; saveView(); render(); },
+    scanNow: () => tick({ full: true }),
+    /** Read or change the seconds between checks, e.g. BFA.interval(15). */
+    interval(sec) { if (sec !== undefined) setIntervalSec(sec); return SETTINGS.intervalSec; },
+    testAlert,
     // Test add-to-cart with any product id (it really adds it; remove it from the cart after).
-    addToCart: (id) => addToCart({ id }),
+    addToCart: (id) => addToCart({ id: Number(id) || id }),
     test: (name) => parseSpecs(name),
     // Re-alert on everything currently matching and retry the richest request style.
-    reset() { state.alerted = {}; state.level = 0; save(); tick({ full: true }); },
+    reset() { state.alerted = {}; state.level = 0; for (const k of Object.keys(cartInfo)) delete cartInfo[k]; save(); tick({ full: true }); },
     // Shows which request shapes the site accepts right now.
     async probe() {
       const tests = [
@@ -902,33 +1412,29 @@
       console.table(rows);
       return rows;
     },
-    stop() { clearTimeout(timer); timer = null; document.getElementById('bfa-w')?.remove(); },
-    start() { if (!timer) { mount(); schedule(0); } },
+    stop() { stopped = true; clearTimeout(timer); timer = null; host?.remove(); host = null; ui = null; },
+    start() { if (!timer) { stopped = false; mount(); schedule(0); } },
     settings: SETTINGS,
   };
 
-  const nextDelay = () => {
-    const every = Math.max((windowAt()?.everyMin ?? SETTINGS.intervalSec / 60) * 60000, idleMs());
-    return blockedStreak ? Math.min(SETTINGS.maxBackoffMin * 60000, every * 2 ** blockedStreak) : every;
-  };
+  const nextDelay = () => (blockedStreak ? Math.min(SETTINGS.maxBackoffMin * 60000, intervalMs() * 2 ** blockedStreak) : intervalMs());
   // Outside watch hours: no requests until the next window opens.
   function sleepUntilWindow() {
-    status.sleeping = true;
     schedule(Math.max(1000, nextWindowStart() - Date.now() + 1000));
     render();
   }
   function schedule(ms, opts = {}) {
+    if (stopped) return;
     clearTimeout(timer);
     nextAt = Date.now() + ms;
     timer = setTimeout(async () => {
       if (!windowAt()) { sleepUntilWindow(); return; }
-      status.sleeping = false;
       const started = Date.now();
       try { await tick(opts); } finally {
-        if (timer !== null) {
+        if (!stopped) {
           let wait = Math.max(1000, nextDelay() - (blockedStreak ? 0 : Date.now() - started));
           const w = windowAt();
-          // Don't run past the end of watch hours, and switch to the next window's pace on time.
+          // Don't run past the end of watch hours.
           if (w?.end && Date.now() + wait > w.end.getTime()) {
             const after = new Date(w.end.getTime() + 1000);
             wait = windowAt(after) ? after - Date.now() : nextWindowStart(after) - Date.now() + 1000;
@@ -948,7 +1454,7 @@
   const stallMs = () => Math.max(5 * 60000, SETTINGS.requestTimeoutSec * 1000 * VARIANTS.length * 3);
   const overdueMs = () => Math.max(60000, nextDelay() * 3);
   function catchUp(reason) {
-    if (timer === null) return;                                       // stopped by BFA.stop()
+    if (stopped || !timer) return;
     if (running && Date.now() - tickStarted > stallMs()) running = false;   // a check that never finished
     if (running || !nextAt || Date.now() - nextAt < overdueMs()) return;    // on schedule
     if (!windowAt()) { sleepUntilWindow(); return; }                  // woke up outside watch hours
@@ -963,16 +1469,29 @@
     // and only if nobody has used this tab for 10 minutes.
     if (typeof GM_info === 'undefined' || !SETTINGS.reloadEveryHours) return;
     if (Date.now() - pageStarted < SETTINGS.reloadEveryHours * 3600000) return;
-    if (running || /\/(cart|checkout)/.test(location.pathname) || Date.now() - lastInput < 10 * 60000) return;
+    if (running || onCartPage || Date.now() - lastInput < 10 * 60000) return;
     try { sessionStorage.setItem('bfaSelfReload', '1'); } catch {}
     location.reload();
   }
   setInterval(() => { catchUp('timer was delayed: tab frozen or computer asleep'); maybeReload(); }, 30000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) catchUp('tab was in the background'); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { catchUp('tab was in the background'); render(); } });
   document.addEventListener('resume', () => catchUp('Chrome had frozen the tab'));
   addEventListener('pageshow', (e) => { if (e.persisted) catchUp('page was restored from the back/forward cache'); });
-  addEventListener('online', () => { if (status.offline) { blockedStreak = 0; setNote('Connection is back; checking now.', 2); schedule(0, { full: true }); } });
-  ['pointerdown', 'keydown', 'scroll'].forEach((ev) => addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true }));
+  addEventListener('online', () => { if (status.offline && !stopped) { blockedStreak = 0; setNote('Connection is back; checking now.', 2); schedule(0, { full: true }); } });
+  ['pointerdown', 'keydown', 'scroll'].forEach((ev) => addEventListener(ev, () => {
+    lastInput = Date.now();
+    if (audio?.state === 'suspended') audio.resume().catch(() => {});    // sound was blocked until now
+  }, { passive: true }));
+  // The checking tab writes matches and the feed; other tabs redraw from them.
+  addEventListener('storage', (e) => {
+    if (stopped || !e.newValue) return;
+    try {
+      if (e.key === VIEW) { view = { matches: [], feed: [], ...JSON.parse(e.newValue) }; viewJson = e.newValue; }
+      else if (e.key === STORE) Object.assign(state.carted, JSON.parse(e.newValue).carted);
+      else return;
+    } catch { return; }
+    render();
+  });
 
   // Explain gaps from before this page load (tab closed, unloaded by Chrome, computer off).
   (() => {
@@ -985,11 +1504,15 @@
       const dayStart = (SETTINGS.activeHours || []).length
         ? atMinute(new Date(), Math.min(...SETTINGS.activeHours.map((x) => toMin(x.from)))).getTime() : 0;
       const missed = Date.now() - Math.max(state.lastCheck, dayStart);
-      if (missed > windowAt().everyMin * 60000 * 3)
+      if (missed > Math.max(2 * 60000, intervalMs() * 3))
         setNote(`No checks ran for ${fmtDur(missed)} of today's watch hours before this page opened (tab closed, unloaded, or computer asleep).`);
     }
   })();
 
+  // Opened by "Buy now" (or any add-to-cart link): drop ?add-to-cart= so reloading doesn't add the item again.
+  if (onCartPage && readCartPage(document)) { try { stripAddToCart(window); } catch {} }
+
   try { window.BFA.start(); } catch (e) { console.error('[BFA watcher] failed to start:', e); return; }
-  console.log('%c[BFA watcher] running. Try BFA.matches(), BFA.watch({...}), BFA.stop()', 'color:#1E2A44;font-weight:bold');
+  setInterval(() => { if (ui) { renderStatus(); renderAlerts(); } }, 1000);     // countdown and alert status
+  console.log('%c[BFA watcher] running. Try BFA.matches(), BFA.feed(), BFA.interval(15), BFA.testAlert(), BFA.stop()', 'color:#1E2A44;font-weight:bold');
 })();
