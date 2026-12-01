@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BuyFromAuction Deal Watcher
 // @namespace    bfa-deal-watcher
-// @version      2.1.0
+// @version      2.2.0
 // @description  Checks BuyFromAuction's newest listings every 10 seconds (you can change it) from noon to 7 PM, shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click.
 // @match        https://buyfromauction.in/*
 // @match        https://www.buyfromauction.in/*
@@ -22,7 +22,9 @@
 //   Matches        watched products in stock. "Buy now" puts the item in your cart and opens checkout
 //                  in a new tab, so this tab keeps watching. Clicking a desktop alert does the same.
 //   New listings   every listing the watcher sees arrive, newest at the top. Earlier ones stay where
-//                  they are, so you can scroll back through the day.
+//                  they are, so you can scroll back through the day. Search, sort (newest, price,
+//                  discount) and an in-stock filter sit above the list.
+//   Big view       fills the screen with large pictures (Esc goes back to the small panel).
 //   Check every … sec   how often to check (10 by default). This browser remembers what you type.
 
 (function () {
@@ -138,7 +140,7 @@
     latestPages: 2,         // most pages of newest listings read per check (page 2 only if page 1 is all new)
     fullScanEveryMin: 10,   // category + search requests for every rule run this often (and on "Check now")
     perPage: 100,
-    feedSize: 300,          // the "New listings" screen keeps this many of the latest arrivals
+    feedSize: 500,          // the "New listings" screen keeps this many of the latest arrivals
     inStockOnly: true,      // only alert on items you can actually buy
     sound: true,
     soundSec: 2,            // how long the alert sound keeps beeping
@@ -360,7 +362,7 @@
   let view = load(VIEW, { matches: [], feed: [] });
   let viewJson = '';
   const saveView = () => { const j = JSON.stringify(view); if (j !== viewJson && store(VIEW, j)) viewJson = j; };
-  const prefs = load(PREFS, { tab: 'matches', min: false, big: false, feedSeen: 0 });
+  const prefs = load(PREFS, { tab: 'matches', min: false, big: false, feedSeen: 0, feedSort: 'new', feedStock: false });
   const savePrefs = () => store(PREFS, prefs);
   const onCartPage = /^\/(cart|checkout)(\/|$)/.test(location.pathname);
   let minimized = !!prefs.min || onCartPage;    // on cart/checkout, start small so the order form stays visible
@@ -464,12 +466,24 @@
     ];
   }
 
+  // A sharper picture for Big view: the smallest size in the listing's srcset that is at least 480 px
+  // wide (thumbnails are about 300 px), else the full image. Only loaded while Big view is on.
+  function bigImage(im) {
+    if (!im) return '';
+    const sizes = String(im.srcset || '').split(',')
+      .map((s) => s.trim().split(/\s+/)).filter(([u, w]) => u && /^\d+w$/.test(w || ''))
+      .map(([u, w]) => ({ u, w: parseInt(w, 10) })).sort((a, b) => a.w - b.w);
+    return (sizes.find((s) => s.w >= 480) || sizes[sizes.length - 1])?.u || im.src || '';
+  }
   // The few fields the panel needs: small enough to keep in this browser and share with other tabs.
-  const slim = (p) => ({
-    id: p.id, name: decode(p.name), price: money(p, 'price'), mrp: money(p, 'regular_price'),
-    img: p.images?.[0]?.thumbnail || p.images?.[0]?.src || '', link: p.permalink || '',
-    inStock: !!(p.is_in_stock && p.is_purchasable),
-  });
+  const slim = (p) => {
+    const img = p.images?.[0]?.thumbnail || p.images?.[0]?.src || '', big = bigImage(p.images?.[0]);
+    return {
+      id: p.id, name: decode(p.name), price: money(p, 'price'), mrp: money(p, 'regular_price'),
+      img, ...(big && big !== img ? { big } : {}), link: p.permalink || '',
+      inStock: !!(p.is_in_stock && p.is_purchasable),
+    };
+  };
 
   // Put this check's arrivals on top of the feed. Listings already there keep their place; their
   // price and stock are refreshed whenever a request reads them again.
@@ -894,7 +908,7 @@
     color-scheme:light}
   @media (prefers-color-scheme:dark){.panel{--ink:#E8ECF4;--paper:#151C2A;--soft:#1E2738;--line:#2E3A50;--muted:#A3AEC2;--accent-text:#FF8A80;
     --good:#62D394;--bad:#FF8A80;--warn-bg:#3A2E12;--warn-ink:#F4CD72;--head:#0C121E;--head-ink:#E8ECF4;--hit:rgba(255,138,128,.14);color-scheme:dark}}
-  .panel.big{top:16px;width:min(600px,calc(100vw - 32px))}
+  .panel.big{top:16px;left:16px;width:auto}
   .panel.min{width:min(340px,calc(100vw - 32px))}
   .panel.min .body{display:none}
   .body{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
@@ -930,7 +944,14 @@
   .alerts .msg{flex:1}
   .alerts.off{background:var(--warn-bg);color:var(--warn-ink);font-weight:600}
   .note{padding:8px 14px;font-size:13px;font-weight:600;background:var(--warn-bg);color:var(--warn-ink);border-bottom:1px solid var(--line)}
-  .tabs{display:flex;border-bottom:1px solid var(--line)}
+  .bar{display:flex;flex-direction:column;border-bottom:1px solid var(--line)}
+  .tabs{display:flex}
+  .tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 14px;border-top:1px solid var(--line)}
+  .tools .q{flex:1 1 150px;min-width:0;font:inherit;font-size:14px;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+  .tools select{font:inherit;font-size:14px;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:5px 6px}
+  .instock{display:inline-flex;align-items:center;gap:5px;font-size:13px;white-space:nowrap;cursor:pointer}
+  .shown{font-size:12px;color:var(--muted);white-space:nowrap}
+  .panel:not(.big) .shown{display:none}
   .tab{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;font:inherit;font-size:14px;font-weight:600;color:var(--muted);
     background:transparent;border:0;border-bottom:3px solid transparent;padding:10px 8px 8px;cursor:pointer}
   .tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
@@ -947,7 +968,7 @@
     background:var(--accent);border:0;border-radius:999px;padding:5px 14px;box-shadow:0 4px 14px rgba(0,0,0,.25);cursor:pointer}
   .card{display:grid;grid-template-columns:72px 1fr;gap:12px;padding:14px;border-bottom:1px solid var(--line)}
   .card.new{background:linear-gradient(90deg,var(--hit),transparent 70%);box-shadow:inset 4px 0 0 var(--accent)}
-  .thumb{display:block;width:72px;height:72px;object-fit:cover;border-radius:8px;background:var(--soft);color:transparent}
+  .thumb{display:block;width:72px;height:72px;object-fit:contain;border-radius:8px;background:#fff;color:transparent;box-shadow:inset 0 0 0 1px var(--line)}
   .row .thumb{width:52px;height:52px}
   .info{min-width:0}
   .tags{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
@@ -979,7 +1000,28 @@
   .row.recent{box-shadow:inset 4px 0 0 var(--accent)}
   .row.gone{opacity:.55}
   .side{display:flex;flex-direction:column;align-items:flex-end;gap:6px;font-size:12px}
-  .side a{color:var(--muted)}`;
+  .side a{color:var(--muted)}
+  .seen{font-weight:600}
+  /* Big view: the whole screen, status in one row, tabs and search side by side, grids of large pictures. */
+  .panel.big .status{display:grid;grid-template-columns:1fr auto;column-gap:24px;align-items:center}
+  .panel.big .controls{grid-column:2;grid-row:1/span 2;margin-top:0}
+  .panel.big .bar{flex-direction:row;align-items:stretch}
+  .panel.big .tab{flex:0 0 auto;padding:12px 20px 9px}
+  .panel.big .tools{flex:1;justify-content:flex-end;border-top:0;padding:8px 14px}
+  .panel.big .tools .q{flex:0 1 360px}
+  .panel.big .list{max-height:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;padding:14px;align-content:start}
+  .panel.big .list[data-list="matches"]{grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+  .panel.big .empty,.panel.big .batch{grid-column:1/-1}
+  .panel.big .batch{margin:0 -14px;padding:8px 14px;font-size:13px;top:-14px}
+  .panel.big .batch:first-child{margin-top:-14px}
+  .panel.big .row,.panel.big .card{display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:10px;
+    border:1px solid var(--line);border-radius:12px;background:var(--paper)}
+  .panel.big .thumb{width:100%;height:auto;aspect-ratio:1/1;border-radius:8px}
+  .panel.big .row .nm{font-size:14px}
+  .panel.big .row .side{flex-direction:row;align-items:center;justify-content:space-between;margin-top:auto;font-size:13px}
+  .panel.big .row.recent,.panel.big .card.new{box-shadow:0 0 0 2px var(--accent)}
+  .panel.big .card.new{background:var(--paper)}
+  .panel.big .act{margin-top:auto}`;
 
   const PANEL_HTML = `
   <div class="panel" role="complementary" aria-label="Deal watcher">
@@ -987,7 +1029,7 @@
       <span class="dot" aria-hidden="true"></span>
       <span class="title">Deal watcher</span>
       <span class="sum"></span>
-      <button class="hbtn" data-a="big" type="button">Expand</button>
+      <button class="hbtn" data-a="big" type="button">Big view</button>
       <button class="hbtn" data-a="min" type="button">Hide</button>
     </header>
     <div class="body">
@@ -1003,9 +1045,22 @@
       </section>
       <div class="alerts"><span class="msg"></span><button class="btn sm" data-a="alerts" type="button"></button></div>
       <div class="note" hidden></div>
-      <div class="tabs" role="tablist">
-        <button class="tab" role="tab" data-tab="matches" type="button">Matches <span class="count"></span></button>
-        <button class="tab" role="tab" data-tab="feed" type="button">New listings <span class="count"></span></button>
+      <div class="bar">
+        <div class="tabs" role="tablist">
+          <button class="tab" role="tab" data-tab="matches" type="button">Matches <span class="count"></span></button>
+          <button class="tab" role="tab" data-tab="feed" type="button">New listings <span class="count"></span></button>
+        </div>
+        <div class="tools" hidden>
+          <input class="q" type="search" placeholder="Search new listings" aria-label="Search new listings" autocomplete="off">
+          <select class="sort" aria-label="Sort new listings">
+            <option value="new">Newest first</option>
+            <option value="low">Price: low to high</option>
+            <option value="high">Price: high to low</option>
+            <option value="off">Biggest discount</option>
+          </select>
+          <label class="instock"><input type="checkbox"> In stock</label>
+          <span class="shown"></span>
+        </div>
       </div>
       <div class="lists">
         <div class="list" data-list="matches" role="tabpanel" aria-label="Matches"></div>
@@ -1030,7 +1085,12 @@
   };
   const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
   const isNewMatch = (m) => m.found && Date.now() - m.found < 10 * 60000;
-  const thumb = (src) => (safeUrl(src) ? `<img class="thumb" src="${esc(src)}" alt="" loading="lazy">` : '<div class="thumb"></div>');
+  const isBig = () => !!prefs.big && !minimized;
+  // The small panel uses the ~300 px thumbnail; Big view the sharper picture.
+  const thumb = (x, big = false) => {
+    const src = (big && safeUrl(x.big)) || safeUrl(x.img);
+    return src ? `<img class="thumb" src="${esc(src)}" alt="" loading="lazy" decoding="async">` : '<div class="thumb"></div>';
+  };
 
   let host = null, ui = null, savedFlash = null;
   function mount() {
@@ -1046,13 +1106,25 @@
       alerts: $('.alerts'), alertsMsg: $('.alerts .msg'), alertsBtn: $('.alerts .btn'), note: $('.note'),
       tabs: [...root.querySelectorAll('.tab')], matches: $('[data-list="matches"]'), feed: $('[data-list="feed"]'),
       jump: $('.jump'), bigBtn: $('[data-a="big"]'), minBtn: $('[data-a="min"]'),
+      tools: $('.tools'), q: $('.tools .q'), sort: $('.tools .sort'), stock: $('.instock input'), shown: $('.shown'),
     };
-    matchesHtml = null; feedIds = []; feedRowHtml.clear();
+    matchesHtml = null;
+    if (!Object.hasOwn(SORTS, prefs.feedSort)) prefs.feedSort = 'new';
+    ui.sort.value = prefs.feedSort;
+    ui.stock.checked = !!prefs.feedStock;
+    ui.q.value = feedQuery;
     ui.sec.value = SETTINGS.intervalSec;
     root.addEventListener('click', onPanelClick);
     ui.sec.addEventListener('change', () => setIntervalSec(ui.sec.value));
     ui.sec.addEventListener('keydown', (e) => { if (e.key === 'Enter') ui.sec.blur(); });
-    ui.feed.addEventListener('scroll', () => { if (unseenAbove && ui.feed.scrollTop < 8) { unseenAbove = 0; renderJump(); } }, { passive: true });
+    let typing = 0, raf = 0;
+    ui.q.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { feedQuery = ui.q.value; feedFromTop(); }, 150); });
+    ui.sort.addEventListener('change', () => { prefs.feedSort = ui.sort.value; savePrefs(); feedFromTop(); });
+    ui.stock.addEventListener('change', () => { prefs.feedStock = ui.stock.checked; savePrefs(); feedFromTop(); });
+    ui.feed.addEventListener('scroll', () => {
+      if (ui.feed.scrollTop < 8) awayAt = 0; else if (!awayAt) awayAt = Date.now();
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderJump(); });
+    }, { passive: true });
     document.body.appendChild(host);
     applyLayout();
     showTab(prefs.tab, true);
@@ -1065,9 +1137,9 @@
     switch (el.dataset.a) {
       case 'scan': tick({ full: true }); break;
       case 'min': setMin(!minimized); break;
-      case 'big': prefs.big = !prefs.big; savePrefs(); applyLayout(); break;
+      case 'big': setBig(!prefs.big); break;
       case 'alerts': alertsAction(el.dataset.kind); break;
-      case 'top': ui.feed.scrollTo({ top: 0, behavior: 'smooth' }); unseenAbove = 0; renderJump(); break;
+      case 'top': ui.feed.scrollTo({ top: 0, behavior: 'smooth' }); break;     // reaching the top clears the pill
       case 'buy': { const item = findItem(el.dataset.id); if (item) buyNow(item); break; }
     }
   }
@@ -1095,8 +1167,13 @@
     ui.panel.classList.toggle('min', minimized);
     ui.panel.classList.toggle('big', !!prefs.big && !minimized);
     ui.minBtn.textContent = minimized ? 'Show' : 'Hide';
-    ui.bigBtn.textContent = prefs.big ? 'Smaller' : 'Expand';
+    ui.bigBtn.textContent = prefs.big ? 'Small view' : 'Big view';
     ui.bigBtn.hidden = minimized;
+  }
+  function setBig(big) {
+    prefs.big = big; savePrefs();
+    applyLayout();
+    render();             // the lists redraw with the matching picture size
   }
   function setMin(min) {
     if (min) rememberFeedPlace();
@@ -1113,6 +1190,7 @@
     ui.tabs.forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
     ui.matches.hidden = tab !== 'matches';
     ui.feed.hidden = tab !== 'feed';
+    ui.tools.hidden = tab !== 'feed';
     if (tab === 'feed') restoreFeedPlace();
     render();
   }
@@ -1245,9 +1323,9 @@
     }[c.s] || '';
   }
 
-  function matchCard(m) {
+  function matchCard(m, big) {
     const off = offPct(m), id = esc(String(m.id)), fresh = isNewMatch(m);
-    return `<div class="card${fresh ? ' new' : ''}">${thumb(m.img)}<div class="info">`
+    return `<div class="card${fresh ? ' new' : ''}">${thumb(m, big)}<div class="info">`
       + `<div class="tags">${fresh ? '<span class="tag new">NEW</span>' : ''}<span class="tag">${esc(m.rule)}</span>`
       + `${m.note && m.note !== 'match' ? `<span>${esc(m.note)}</span>` : ''}</div>`
       + `<div class="nm">${esc(m.name)}</div>`
@@ -1261,114 +1339,136 @@
 
   let matchesHtml = null;
   function renderMatches() {
+    const big = isBig();
     const html = view.matches.length
-      ? view.matches.map(matchCard).join('')
+      ? view.matches.map((m) => matchCard(m, big)).join('')
       : `<div class="empty"><b>Nothing in stock matches yet.</b>Watching for:<div class="tags">${rules().map((r) => `<span class="tag">${esc(r.label)}</span>`).join('')}</div></div>`;
     if (html !== matchesHtml) { ui.matches.innerHTML = html; matchesHtml = html; }
   }
 
   // ---------- new-listings screen ----------
-  // New rows are added above the old ones, which are never rebuilt (only a row whose price, stock or
-  // cart status changed is redrawn), and the list stays on the row you were reading.
-  function feedRow(f) {
+  // Search, sort and the in-stock filter work on the listings kept in this browser. Items are matched
+  // up by listing, so a redraw only touches items that are new or changed (the rest keep their loaded
+  // pictures), and the list stays on what you were reading while new listings arrive above it.
+  const SORTS = {
+    new: null,                                  // check by check, newest first, under time headings
+    low: (a, b) => a.price - b.price,
+    high: (a, b) => b.price - a.price,
+    off: (a, b) => offPct(b) - offPct(a),
+  };
+  let feedQuery = '', feedPlace = null, awayAt = 0;
+  const feedShown = () => !!ui && !minimized && prefs.tab === 'feed';
+
+  function feedItems() {
+    const words = norm(feedQuery).split(' ').filter(Boolean);
+    const items = view.feed.filter((f) => (!prefs.feedStock || f.inStock) && words.every((w) => norm(f.name).includes(w)));
+    const by = SORTS[prefs.feedSort];
+    return by ? items.sort((a, b) => by(a, b) || b.t - a.t) : items;
+  }
+
+  function feedRow(f, big, grouped) {
     const off = offPct(f), id = esc(String(f.id));
     const recent = !f.base && Date.now() - f.t < 5 * 60000;
-    return `<div class="row${recent ? ' recent' : ''}${f.inStock ? '' : ' gone'}" data-id="${id}">${thumb(f.img)}`
+    return `<div class="row${recent ? ' recent' : ''}${f.inStock ? '' : ' gone'}" data-key="p${id}" data-id="${id}" data-t="${f.t}">${thumb(f, big)}`
       + `<div class="info"><div class="nm">${esc(f.name)}</div>`
       + `<div class="pr"><b>₹${inr(f.price)}</b>${off ? `<s>₹${inr(f.mrp)}</s><span class="off">${off}% off</span>` : ''}</div>`
-      + `<div class="tags">${f.match ? `<span class="tag hit">Match: ${esc(f.match)}</span>` : ''}${f.inStock ? '' : '<span class="tag">Sold out</span>'}${cartTag(f.id)}</div></div>`
+      + `<div class="tags">${f.match ? `<span class="tag hit">Match: ${esc(f.match)}</span>` : ''}${f.inStock ? '' : '<span class="tag">Sold out</span>'}${cartTag(f.id)}`
+      + `${grouped || f.base ? '' : `<span class="seen">${esc(when(f.t))}</span>`}</div></div>`
       + `<div class="side">${f.inStock ? `<button class="btn primary sm" data-a="buy" data-id="${id}" type="button">Buy now</button>` : ''}`
       + `${safeUrl(f.link) ? `<a href="${esc(f.link)}" target="_blank" rel="noopener">View</a>` : ''}</div></div>`;
   }
-  // Rows with a heading above each check's batch: "2:41:05 PM · 3 new".
-  function feedHtml(items, rows) {
-    let out = '';
-    items.forEach((f, i) => {
-      const prev = items[i - 1];
-      if (!prev || prev.t !== f.t || !!prev.base !== !!f.base) {
-        let n = 0;
-        while (items[i + n] && items[i + n].t === f.t && !!items[i + n].base === !!f.base) n++;
-        out += `<div class="batch">${esc(f.base ? `Already listed at ${when(f.t)}, when watching started` : `${when(f.t, true)} · ${n} new`)}</div>`;
-      }
-      out += rows[i];
-    });
-    return out;
-  }
-
-  let feedIds = [], feedPlace = null, unseenAbove = 0;
-  const feedRowHtml = new Map();
-  const feedShown = () => !!ui && !minimized && prefs.tab === 'feed';
+  // A heading above each check's batch: "2:41:05 PM · 3 new".
+  const batchRow = (f, n) => `<div class="batch" data-key="b${f.t}${f.base ? 'x' : ''}">`
+    + `${esc(f.base ? `Already listed at ${when(f.t)}, when watching started` : `${when(f.t, true)} · ${n} new`)}</div>`;
 
   function renderFeed() {
-    const box = ui.feed;
+    const box = ui.feed, big = isBig(), items = feedItems(), grouped = prefs.feedSort === 'new';
+    const nodes = [];
     if (!view.feed.length) {
-      if (feedIds.length || !box.firstChild) {
-        box.innerHTML = '<div class="empty"><b>No listings yet.</b>Each check adds the listings that just arrived at the top. '
-          + 'The ones already here stay put, so you can scroll back through the day.</div>';
-      }
-      feedIds = []; feedRowHtml.clear();
-      return;
-    }
-    const ids = view.feed.map((f) => String(f.id));
-    const anchor = feedShown() ? getAnchor(box) : null;
-    const k = feedIds.length ? ids.indexOf(feedIds[0]) : -1;
-    const fits = k >= 0 && feedIds.every((id, i) => i + k >= ids.length || ids[i + k] === id);
-    if (!fits) {
-      const rows = view.feed.map(feedRow);
-      box.innerHTML = feedHtml(view.feed, rows);
-      feedRowHtml.clear();
-      ids.forEach((id, i) => feedRowHtml.set(id, rows[i]));
+      nodes.push({ key: 'empty', html: '<div class="empty" data-key="empty"><b>No listings yet.</b>Each check adds the listings that just arrived at the top. '
+        + 'The ones already here stay put, so you can scroll back through the day.</div>' });
+    } else if (!items.length) {
+      const q = feedQuery.trim();
+      nodes.push({ key: 'none', html: `<div class="empty" data-key="none"><b>Nothing here${q ? ` matches "${esc(q)}"` : ''}.</b>`
+        + `${prefs.feedStock ? 'Untick In stock to include sold listings, or try another search.' : 'Try another search.'}</div>` });
     } else {
-      if (k > 0) {
-        const top = view.feed.slice(0, k), rows = top.map(feedRow);
-        box.insertAdjacentHTML('afterbegin', feedHtml(top, rows));
-        top.forEach((f, i) => feedRowHtml.set(ids[i], rows[i]));
-        if (anchor || (!feedShown() && feedPlace)) unseenAbove += k;
-      }
-      const keep = new Set(ids), els = new Map();
-      box.querySelectorAll('.row').forEach((el) => {
-        if (keep.has(el.dataset.id)) els.set(el.dataset.id, el);
-        else { el.remove(); feedRowHtml.delete(el.dataset.id); }
+      items.forEach((f, i) => {
+        const prev = items[i - 1];
+        if (grouped && (!prev || prev.t !== f.t || !!prev.base !== !!f.base)) {
+          let n = 0;
+          while (items[i + n] && items[i + n].t === f.t && !!items[i + n].base === !!f.base) n++;
+          nodes.push({ key: `b${f.t}${f.base ? 'x' : ''}`, html: batchRow(f, n) });
+        }
+        nodes.push({ key: `p${f.id}`, html: feedRow(f, big, grouped) });
       });
-      view.feed.slice(k).forEach((f, i) => {
-        const id = ids[k + i], html = feedRow(f);
-        if (feedRowHtml.get(id) !== html) { els.get(id)?.insertAdjacentHTML('beforebegin', html); els.get(id)?.remove(); feedRowHtml.set(id, html); }
-      });
-      box.querySelectorAll('.batch').forEach((b) => { const n = b.nextElementSibling; if (!n || n.classList.contains('batch')) b.remove(); });
     }
-    feedIds = ids;
+    const anchor = feedShown() ? getAnchor(box) : null;
+    reconcile(box, nodes);
     if (anchor) restoreAnchor(box, anchor);
+    setText(ui.shown, items.length === view.feed.length ? plural(items.length, 'listing') : `${items.length} of ${plural(view.feed.length, 'listing')}`);
+  }
+  // A new search, sort or filter starts at the top.
+  function feedFromTop() {
+    renderFeed();
+    ui.feed.scrollTop = 0;
+    awayAt = 0;
+    renderJump();
   }
 
-  // Where you are in the feed: the first row in view and how far it sits from the top. Null at the
+  // Make `box` show `nodes` ([{ key, html }]) in this order, keeping elements whose HTML hasn't changed.
+  function reconcile(box, nodes) {
+    const old = new Map();
+    for (const el of [...box.children]) { if (el.dataset.key) old.set(el.dataset.key, el); else el.remove(); }
+    const tpl = document.createElement('template');
+    const els = nodes.map(({ key, html }) => {
+      const el = old.get(key);
+      if (el && el._html === html) { old.delete(key); return el; }
+      tpl.innerHTML = html;
+      const fresh = tpl.content.firstElementChild;
+      fresh._html = html;
+      return fresh;
+    });
+    for (const el of old.values()) el.remove();
+    els.forEach((el, i) => { if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null); });
+  }
+
+  // Where you are in the feed: the first item in view and how far it sits from the top. Null at the
   // very top, so new listings simply appear there.
   function getAnchor(box) {
     if (box.scrollTop < 8) return null;
     const top = box.getBoundingClientRect().top;
     for (const el of box.querySelectorAll('.row')) {
       const r = el.getBoundingClientRect();
-      if (r.bottom > top + 30) return { id: el.dataset.id, off: r.top - top };
+      if (r.bottom > top + 30) return { key: el.dataset.key, off: r.top - top };
     }
     return null;
   }
   function restoreAnchor(box, a) {
-    const el = a && box.querySelector(`.row[data-id="${CSS.escape(a.id)}"]`);
+    const el = a && box.querySelector(`[data-key="${CSS.escape(a.key)}"]`);
     if (el) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - a.off;
   }
-  // A hidden list forgets its scroll position, so note the row you were on before hiding it.
+  // A hidden list forgets its scroll position, so note the item you were on before hiding it.
   function rememberFeedPlace() { if (feedShown()) feedPlace = getAnchor(ui.feed); }
   function restoreFeedPlace() {
     if (!feedShown()) return;
     restoreAnchor(ui.feed, feedPlace);
     feedPlace = null;
-    if (ui.feed.scrollTop < 8) unseenAbove = 0;
     renderJump();
   }
+  // "↑ 3 new listings above": what arrived since you scrolled down and now sits above what you're reading.
   function renderJump() {
     if (!ui) return;
-    const show = unseenAbove > 0 && feedShown();
-    ui.jump.hidden = !show;
-    if (show) setText(ui.jump, `↑ ${plural(unseenAbove, 'new listing')} above`);
+    const box = ui.feed;
+    let n = 0;
+    if (feedShown() && awayAt && box.scrollTop >= 8) {
+      const top = box.getBoundingClientRect().top;
+      for (const el of box.querySelectorAll('.row')) {
+        if (el.getBoundingClientRect().bottom > top + 30) break;
+        if (+el.dataset.t > awayAt) n++;
+      }
+    }
+    ui.jump.hidden = !n;
+    if (n) setText(ui.jump, `↑ ${plural(n, 'new listing')} above`);
   }
 
   // ===================================================================
@@ -1491,6 +1591,12 @@
       else return;
     } catch { return; }
     render();
+  });
+  // Esc leaves Big view (a first Esc in a filled search box clears the search instead).
+  addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !ui || !isBig()) return;
+    if (e.composedPath().includes(ui.q) && ui.q.value) return;
+    setBig(false);
   });
 
   // Explain gaps from before this page load (tab closed, unloaded by Chrome, computer off).
