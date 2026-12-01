@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         BuyFromAuction Deal Watcher
 // @namespace    bfa-deal-watcher
-// @version      2.4.0
-// @description  Checks BuyFromAuction's newest listings every 10 seconds (you can change it) from noon to 7 PM, shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click. Also feeds the Clearance finder page and runs its syncs.
+// @version      2.5.0
+// @description  Checks BuyFromAuction's newest listings every 10 seconds (you can change it) from noon to 7 PM, shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click. A Browse store tab shows the Clearance finder page, synced straight from the shop.
 // @match        https://buyfromauction.in/*
 // @match        https://www.buyfromauction.in/*
 // @match        http://buyfromauction.in/*
@@ -27,10 +27,10 @@
 //   Each listing and alert shows the shop's condition grade (e.g. "Prime > Good Condition").
 //   Big view       fills the screen with large pictures (Esc goes back to the small panel).
 //   Check every … sec   how often to check (10 by default). This browser remembers what you type.
-//   Clearance finder    opens the Clearance finder page (SETTINGS.finderUrl) in its own tab. While it's
-//                  open, this tab runs its Sync button (no bookmark needed) and sends it every listing
-//                  the watcher sees, so the page can add new ones and drop sold ones. The page still
-//                  works on its own; it just syncs the old way.
+//   Browse store   the Clearance finder page (SETTINGS.finderUrl, the same index.html you can open on
+//                  its own) inside the panel, in Big view. Its Sync button reads the shop directly and
+//                  the synced list is kept for next time. A banner there offers to add the new listings
+//                  the watcher has seen since your last sync.
 
 (function () {
   'use strict';
@@ -160,9 +160,8 @@
       maxPrice: null,       // e.g. 60000 to never auto-add anything above ₹60,000
     },
     // A rule can opt out with autoCart: false (it will still alert you).
-    // The Clearance finder page (index.html on your GitHub Pages site). The panel's "Clearance finder"
-    // button opens it. While it's open, this tab runs its syncs and sends it new listings as they arrive.
-    // '' hides the button. The page still works on its own, without this script.
+    // The Clearance finder page (index.html on your GitHub Pages site), shown in the "Browse store" tab.
+    // '' hides the tab. The page still works on its own, without this script.
     finderUrl: 'https://shubham1210.github.io/auction-sale/',
     finderOrigins: [],      // other addresses the page is opened from, e.g. ['http://localhost:8000']
   };
@@ -935,18 +934,18 @@
   }
 
   // ---------- Clearance finder link ----------
-  // The Clearance finder page (index.html) is on another site, so the browser won't let it read the shop's
-  // API. This tab can. When the page is open in a tab this one opened (the panel's "Clearance finder"
-  // button), or this tab was opened by the page (its Sync panel's "Open the shop tab"), they talk over
-  // postMessage:
+  // The Clearance finder page (index.html) shows in the panel's "Browse store" tab (see below). It can
+  // also be open on its own, in a tab that opened this one (its Sync panel's "Open the shop tab"). Either
+  // way it talks to this tab over postMessage:
   //   page -> here  hello                  here -> page  hello, then live
   //   page -> here  fetch { id, url }      here -> page  fetched { id, status, headers, body }
   //                                        here -> page  live { rows, gone } whenever matches or the feed change
-  // Only the shop's public product lists can be fetched this way, and without cookies, so the page can
-  // read what anyone can and nothing more. Neither side needs the other: with no page open nothing is
-  // sent, and the page without this tab syncs the way it always has.
+  // A page on another site isn't allowed to read the shop's API, so it asks this tab to. Only the shop's
+  // public product lists can be fetched this way, and without cookies, so the page can read what anyone
+  // can and nothing more. Neither side needs the other: with no page open nothing is sent, and the page
+  // without this tab syncs the way it always has.
   const FINDER_ORIGINS = (() => {
-    const set = new Set();
+    const set = new Set([location.origin]);         // the Browse store tab runs the page on the shop's own address
     for (const u of [SETTINGS.finderUrl, ...(SETTINGS.finderOrigins || [])]) { try { if (u) set.add(new URL(u).origin); } catch {} }
     return [...set];
   })();
@@ -990,18 +989,88 @@
     const d = e.data;
     if (stopped || !d || d.source !== 'bfa-finder' || !e.source || !FINDER_ORIGINS.includes(e.origin)) return;
     finders.set(e.source, e.origin);
+    if (storeFrame && e.source === storeFrame.contentWindow) storeSaid = true;
     if (d.type === 'hello') {
       tell(e.source, e.origin, { type: 'hello', reply: true });
       sendLive([e.source, e.origin]);
     } else if (d.type === 'fetch') proxyFetch(e.source, e.origin, d);
   });
 
+  // Last resort when the Browse store tab can't show the page: open it in a tab of its own.
   function openFinder() {
     if (!SETTINGS.finderUrl) return;
     const open = finderOpen();
-    if (open) { try { open.focus(); } catch {} return; }
+    if (open && open !== storeFrame?.contentWindow) { try { open.focus(); } catch {} return; }
     finderWin = window.open(SETTINGS.finderUrl, 'bfa-finder');
     if (!finderWin) { setNote('Your browser blocked the Clearance finder tab. Allow pop-ups for buyfromauction.in and try again.', 5); render(); }
+  }
+
+  // ---------- Browse store tab ----------
+  // Shows the Clearance finder page (SETTINGS.finderUrl: the same index.html you can open on its own)
+  // inside the panel. Its HTML is fetched and run as part of this page, so it is on the shop's own
+  // address: its Sync button reads the shop directly, and what it syncs stays in this browser's storage
+  // for the shop, ready the next time you open the tab. The last copy of the HTML is kept too, so the tab
+  // still opens if GitHub Pages doesn't answer.
+  // If the page doesn't start that way within a few seconds (a shop security setting can block it), the
+  // tab loads it from its own address instead, and it syncs through this tab. If that fails too, the tab
+  // offers to open it in a tab of its own.
+  const PAGE_CACHE = 'bfaWatcher.storePage.v1';
+  let storeFrame = null, storeStage = '', storeSaid = false;
+
+  async function openStore() {
+    if (!SETTINGS.finderUrl || !ui?.store || storeFrame?.isConnected || storeStage === 'loading' || storeStage === 'failed') return;
+    const box = ui.store;
+    storeStage = 'loading';
+    box.innerHTML = '<div class="store-msg">Loading the store…</div>';
+    let html = '';
+    try {
+      const res = await fetchT(SETTINGS.finderUrl, { cache: 'no-cache', credentials: 'omit' });
+      if (res.ok) { html = await res.text(); store(PAGE_CACHE, html); }
+    } catch {}
+    if (!html) { try { html = localStorage.getItem(PAGE_CACHE) || ''; } catch {} }
+    if (!ui || ui.store !== box) { storeStage = ''; return; }        // the panel was rebuilt meanwhile
+    const f = document.createElement('iframe');
+    f.className = 'store-frame';
+    f.title = 'Browse store';
+    storeFrame = f;
+    // A click, key or scroll in the store counts as using this tab (see maybeReload).
+    f.addEventListener('load', () => {
+      try { for (const ev of ['pointerdown', 'keydown', 'scroll', 'wheel']) f.contentWindow.addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true, capture: true }); } catch {}
+    });
+    if (html) {
+      // Relative addresses in the page (data.json, bfa-sync.js) still point at its own site.
+      const base = `<base href="${new URL('.', SETTINGS.finderUrl).href.replace(/"/g, '&quot;')}">`;
+      f.srcdoc = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + base) : base + html;
+      storeWait(f, 'inline', 12000);
+    } else {
+      f.src = SETTINGS.finderUrl;
+      storeWait(f, 'remote', 15000);
+    }
+    box.replaceChildren(f);
+  }
+  // The page says hello as soon as it starts. No hello after `ms`: try the next way of showing it.
+  function storeWait(f, stage, ms) {
+    storeStage = stage;
+    storeSaid = false;
+    f.addEventListener('load', () => setTimeout(() => {
+      if (storeFrame !== f || storeStage !== stage || storeSaid) return;
+      if (stage === 'inline') {
+        console.warn('[BFA watcher] the store page did not start inside the shop page; loading it from its own address instead');
+        f.src = SETTINGS.finderUrl;
+        f.removeAttribute('srcdoc');                 // navigates to src
+        storeWait(f, 'remote', 15000);
+      } else storeFailed();
+    }, ms), { once: true });
+  }
+  function storeFailed() {
+    storeFrame?.remove();
+    storeFrame = null;
+    storeStage = 'failed';
+    if (!ui?.store) return;
+    ui.store.innerHTML = '<div class="store-msg"><b>The store page couldn\'t open inside the panel.</b>'
+      + `The shop's settings may block it, or ${esc(new URL(SETTINGS.finderUrl).host)} didn't answer.`
+      + '<div class="store-acts"><button class="btn primary" data-a="finder" type="button">Open it in its own tab</button>'
+      + '<button class="btn" data-a="store-retry" type="button">Try again</button></div></div>';
   }
 
   // ===================================================================
@@ -1075,6 +1144,12 @@
   .lists{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
   .list{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none}
   .panel:not(.big) .list{max-height:min(50vh,460px)}
+  .list[data-list="store"]{display:flex;flex-direction:column;overflow:hidden}
+  .panel:not(.big) .list[data-list="store"]{height:min(75vh,680px);max-height:none}
+  .store-frame{flex:1 1 auto;display:block;width:100%;min-height:0;border:0;background:#EEF1F4}
+  .store-msg{padding:18px 14px;font-size:14px;color:var(--muted)}
+  .store-msg b{display:block;margin-bottom:4px;color:var(--ink)}
+  .store-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
   .empty{padding:18px 14px;font-size:14px;color:var(--muted)}
   .empty b{display:block;margin-bottom:4px;color:var(--ink)}
   .empty .tags{margin-top:8px}
@@ -1125,6 +1200,7 @@
   .panel.big .tools .q{flex:0 1 360px}
   .panel.big .list{max-height:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;padding:14px;align-content:start}
   .panel.big .list[data-list="matches"]{grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+  .panel.big .list[data-list="store"]{display:flex;padding:0;gap:0}
   .panel.big .empty,.panel.big .batch{grid-column:1/-1}
   .panel.big .batch{margin:0 -14px;padding:8px 14px;font-size:13px;top:-14px}
   .panel.big .batch:first-child{margin-top:-14px}
@@ -1155,8 +1231,6 @@
             title="Seconds between checks (${MIN_INTERVAL_SEC} at the fastest). Empty it for the default, ${DEFAULT_INTERVAL_SEC}."> sec</label>
           <button class="btn" data-a="scan" type="button">Check now</button>
           <a class="btn" href="/checkout/" target="_blank" rel="noopener">Checkout</a>
-          ${SETTINGS.finderUrl ? `<button class="btn" data-a="finder" type="button"
-            title="Opens the Clearance finder page. While it's open, this tab runs its syncs and sends it new listings.">Clearance finder</button>` : ''}
         </div>
       </section>
       <div class="alerts"><span class="msg"></span><button class="btn sm" data-a="alerts" type="button"></button></div>
@@ -1165,6 +1239,7 @@
         <div class="tabs" role="tablist">
           <button class="tab" role="tab" data-tab="matches" type="button">Matches <span class="count"></span></button>
           <button class="tab" role="tab" data-tab="feed" type="button">New listings <span class="count"></span></button>
+          ${SETTINGS.finderUrl ? '<button class="tab" role="tab" data-tab="store" type="button" title="The Clearance finder page: browse everything in stock">Browse store</button>' : ''}
         </div>
         <div class="tools" hidden>
           <input class="q" type="search" placeholder="Search new listings" aria-label="Search new listings" autocomplete="off">
@@ -1182,6 +1257,7 @@
       <div class="lists">
         <div class="list" data-list="matches" role="tabpanel" aria-label="Matches"></div>
         <div class="list" data-list="feed" role="tabpanel" aria-label="New listings" hidden></div>
+        ${SETTINGS.finderUrl ? '<div class="list" data-list="store" role="tabpanel" aria-label="Browse store" hidden></div>' : ''}
         <button class="jump" data-a="top" type="button" hidden></button>
       </div>
     </div>
@@ -1224,8 +1300,9 @@
       tabs: [...root.querySelectorAll('.tab')], matches: $('[data-list="matches"]'), feed: $('[data-list="feed"]'),
       jump: $('.jump'), bigBtn: $('[data-a="big"]'), minBtn: $('[data-a="min"]'),
       tools: $('.tools'), q: $('.tools .q'), sort: $('.tools .sort'), stock: $('.instock input'), shown: $('.shown'),
-      cond: $('.tools .cond'), finder: $('[data-a="finder"]'),
+      cond: $('.tools .cond'), store: $('[data-list="store"]'),
     };
+    storeFrame = null; storeStage = '';
     matchesHtml = null; condOptions = null;
     if (!Object.hasOwn(SORTS, prefs.feedSort)) prefs.feedSort = 'new';
     ui.sort.value = prefs.feedSort;
@@ -1252,7 +1329,11 @@
   function onPanelClick(e) {
     const el = e.target.closest('[data-a], [data-tab]');
     if (!el) return;
-    if (el.dataset.tab) { showTab(el.dataset.tab); return; }
+    if (el.dataset.tab) {
+      showTab(el.dataset.tab);
+      if (el.dataset.tab === 'store' && !prefs.big) setBig(true);     // a whole shopping page: give it the screen
+      return;
+    }
     switch (el.dataset.a) {
       case 'scan': tick({ full: true }); break;
       case 'min': setMin(!minimized); break;
@@ -1260,6 +1341,7 @@
       case 'alerts': alertsAction(el.dataset.kind); break;
       case 'top': ui.feed.scrollTo({ top: 0, behavior: 'smooth' }); break;     // reaching the top clears the pill
       case 'finder': openFinder(); break;
+      case 'store-retry': storeStage = ''; openStore(); break;
       case 'buy': { const item = findItem(el.dataset.id); if (item) buyNow(item); break; }
     }
   }
@@ -1304,14 +1386,16 @@
   }
   function showTab(tab, initial = false) {
     if (!ui) return;
-    if (tab !== 'feed') tab = 'matches';
+    if (tab !== 'feed' && !(tab === 'store' && ui.store)) tab = 'matches';
     if (!initial && tab !== 'feed') rememberFeedPlace();
     prefs.tab = tab; savePrefs();
     ui.tabs.forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
     ui.matches.hidden = tab !== 'matches';
     ui.feed.hidden = tab !== 'feed';
+    if (ui.store) ui.store.hidden = tab !== 'store';
     ui.tools.hidden = tab !== 'feed';
     if (tab === 'feed') restoreFeedPlace();
+    if (tab === 'store') openStore();
     render();
   }
 
@@ -1349,7 +1433,6 @@
       sub = `${running ? 'Checking now…' : `Next check ${next}`}${status.last ? ` · ${lastCheckTxt()}` : ''}`;
     }
     ui.dot.className = `dot ${tone}${running ? ' busy' : ''}`;
-    if (ui.finder) setText(ui.finder, finderOpen() ? 'Clearance finder ✓' : 'Clearance finder');
     setText(ui.state, title);
     setText(ui.sub, sub);
     ui.sub.title = status.last ? `Last check at ${clock(status.last, true)}` : '';
@@ -1629,7 +1712,7 @@
     /** Empty the "New listings" screen; the next check starts it again from what's listed then. */
     clearFeed() { view.feed = []; saveView(); render(); },
     scanNow: () => tick({ full: true }),
-    /** Open the Clearance finder page (SETTINGS.finderUrl), or bring it forward if it's open. */
+    /** Open the Clearance finder page (SETTINGS.finderUrl) in a tab of its own. */
     finder: openFinder,
     /** Read or change the seconds between checks, e.g. BFA.interval(15). */
     interval(sec) { if (sec !== undefined) setIntervalSec(sec); return SETTINGS.intervalSec; },
@@ -1713,6 +1796,8 @@
     if (typeof GM_info === 'undefined' || !SETTINGS.reloadEveryHours) return;
     if (Date.now() - pageStarted < SETTINGS.reloadEveryHours * 3600000) return;
     if (running || onCartPage || Date.now() - lastInput < 10 * 60000) return;
+    // A store page loaded from its own address can't report clicks, so don't reload while it's on screen.
+    if (storeStage === 'remote' && prefs.tab === 'store' && !minimized && !document.hidden) return;
     try { sessionStorage.setItem('bfaSelfReload', '1'); } catch {}
     location.reload();
   }

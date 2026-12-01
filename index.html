@@ -252,6 +252,13 @@ footer p{max-width:80ch;margin:0 0 8px}
   .simlist{grid-template-columns:repeat(2,1fr)}
   .pr b{font-size:17px}
 }
+@media (max-width:480px){
+  .bar{padding:10px 12px;gap:8px}
+  .hacts{gap:6px}
+  .upbtn,.savedbtn{padding:8px 10px}
+  .cats{padding:0 12px 10px}
+  .page{padding:18px 12px 60px}
+}
 @media (prefers-reduced-motion:reduce){.drawer,.scrim,.filters{transition:none}}
 </style>
 <script src="bfa-sync.js" defer></script>
@@ -522,7 +529,7 @@ const isPL=x=>x.pl??(x.pl=PLRX.test(x.t));
 let imgOK=null; // null unknown, true/false after probe
 let cur=[];
 
-function setSub(){const ls=(()=>{try{const v=JSON.parse(localStorage.getItem("bfa-sync")||"{}");return v.bv===BUILTIN.asOf&&v.lastAt?v.lastAt:""}catch(e){return ""}})();
+function setSub(){const ls=syncState().lastAt||"";
   const t=ls?`Synced with BuyFromAuction ${new Date(ls).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}`:SRC.kind==="builtin"?`BuyFromAuction in-stock list, updated ${fmtD(SRC.asOf)} 2026`:(SRC.deltas&&SRC.deltas.length?`Your list, last updated ${SRC.deltas[SRC.deltas.length-1].loaded} with ${SRC.deltas[SRC.deltas.length-1].name}`:`From your file ${SRC.name}`);
   $("sub").textContent=t+(watchOn()?" · Deal watcher connected":"")}
 
@@ -886,34 +893,40 @@ $("resetData").onclick=async()=>{try{await IDB.del("dataset")}catch(e){}setItems
 
 /* ---------- Sync with the shop ---------- */
 const SHOP={origin:"https://buyfromauction.in",minPrice:50,maxPrice:159300};
+// Shown in the Deal watcher's "Browse store" tab, this page runs on the shop's own address, so Sync reads it directly.
+// (There location is about:srcdoc, whose location.origin is "null"; self.origin is the page's real origin.)
+const PAGE_ORIGIN=self.origin||location.origin,ON_SHOP=/^https:\/\/(www\.)?buyfromauction\.in$/.test(PAGE_ORIGIN);
 const SHOP_URL=`${SHOP.origin}/shop/?min_price=${SHOP.minPrice}&max_price=${SHOP.maxPrice}&filter_stock_status=instock`;
 const SYNC_KEY="bfa-sync";
 let syncCtl=null,syncBusy=false,syncMode="new";
-function syncState(){try{const v=JSON.parse(localStorage.getItem(SYNC_KEY)||"{}");return v.bv===BUILTIN.asOf?v:{bv:BUILTIN.asOf}}catch(e){return {bv:BUILTIN.asOf}}}
-function setSyncState(p){try{localStorage.setItem(SYNC_KEY,JSON.stringify(Object.assign(syncState(),p,{bv:BUILTIN.asOf})))}catch(e){}}
+// Sync state belongs to one built-in export; a newer data.json starts it over. If data.json didn't load
+// (BUILTIN.asOf empty), keep what's there rather than treat it as out of date.
+function syncState(){try{const v=JSON.parse(localStorage.getItem(SYNC_KEY)||"{}");return !v.bv||!BUILTIN.asOf||v.bv===BUILTIN.asOf?v:{bv:BUILTIN.asOf}}catch(e){return {bv:BUILTIN.asOf}}}
+function setSyncState(p){try{const cur=syncState();localStorage.setItem(SYNC_KEY,JSON.stringify(Object.assign(cur,p,{bv:BUILTIN.asOf||cur.bv||""})))}catch(e){}}
 const fmtDT=iso=>{const d=new Date(iso);if(isNaN(d))return "";return d.toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})};
 function syncSince(){const s=syncState();if(s.lastAt)return new Date(Date.parse(s.lastAt)-15*60e3).toISOString();return MAXD?`${MAXD}T00:00:00Z`:""}
-function syncInfo(){const s=syncState(),via=watchOn();
+function syncInfo(){const s=syncState(),via=!ON_SHOP&&watchOn();
   $("syncInfo").innerHTML=(s.lastAt?`Last synced <b>${esc(fmtDT(s.lastAt))}</b> (${esc(s.lastMode==="full"?"full refresh":"new items")}).`:`Not synced yet. The first time, run a <b>Full refresh</b> so the list covers the whole shop filter.`)+` Shop filter: in stock, ₹${SHOP.minPrice.toLocaleString("en-IN")} to ₹${SHOP.maxPrice.toLocaleString("en-IN")}.`
-    +(via?` <b>Connected to your Deal watcher tab</b>, so syncs read the shop through it and no bookmark is needed.`:"");
+    +(ON_SHOP?` Running inside the Deal watcher, so Sync reads the shop directly.`:via?` <b>Connected to your Deal watcher tab</b>, so syncs read the shop through it and no bookmark is needed.`:"");
   $("syncFull").classList.toggle("pri",!s.lastAt);$("syncNew").classList.toggle("pri",!!s.lastAt);
-  $("bridgeNote").hidden=!s.blocked;if(via&&!syncBusy)$("bridge").hidden=true;
+  $("bridgeNote").hidden=!s.blocked;if((ON_SHOP||via)&&!syncBusy)$("bridge").hidden=true;
   const ok=!!window.BFASync;$("syncMissing").hidden=ok;$("syncNew").disabled=$("syncFull").disabled=!ok||syncBusy;
 }
-function bookmarkHref(){const src=new URL("bfa-sync.js",location.href).href;
+function bookmarkHref(){const src=new URL("bfa-sync.js",document.baseURI).href;
   return `javascript:(function(){var s=document.createElement('script');s.src=${JSON.stringify(src)}+'?v='+Date.now();s.onerror=function(){alert('Clearance finder: the sync script could not load on this page. Use the console option instead.')};document.documentElement.appendChild(s)})();`}
 function syncProgress(p){const pct=p.total?Math.round(100*p.done/p.total):0;$("syncBar").style.width=pct+"%";$("syncStatus").textContent=`${p.phase}${p.total>1?` (${p.done} of ${p.total})`:""}…`}
 function syncBusyUI(on,msg){syncBusy=on;$("syncProg").hidden=!on&&!msg;$("syncCancel").hidden=!on;if(msg!=null)$("syncStatus").textContent=msg;if(!on)$("syncBar").style.width=msg?"100%":"0";syncInfo()}
 async function startSync(mode){
   if(syncBusy||!window.BFASync)return;syncMode=mode;
   const since=mode==="new"?syncSince():"";if(mode==="new"&&!since){mode=syncMode="full"}
-  const s=syncState(),via=watchOn();
-  if(s.blocked&&!via){showBridge(mode,since);return}
+  const s=syncState(),via=!ON_SHOP&&watchOn();
+  if(s.blocked&&!via&&!ON_SHOP){showBridge(mode,since);return}
   syncCtl=new AbortController();syncBusyUI(true,via?"Reading the shop through your Deal watcher tab…":"Connecting to the shop…");
-  try{const res=await BFASync.run({origin:SHOP.origin,minPrice:SHOP.minPrice,maxPrice:SHOP.maxPrice,since,signal:syncCtl.signal,onProgress:syncProgress,fetch:via?watchFetch:undefined});
+  try{const res=await BFASync.run({origin:ON_SHOP?PAGE_ORIGIN:SHOP.origin,minPrice:SHOP.minPrice,maxPrice:SHOP.maxPrice,since,signal:syncCtl.signal,onProgress:syncProgress,fetch:via?watchFetch:undefined});
     syncBusyUI(false,"");applySync(mode,res.rows,res.syncedAt,res.warnings);
   }catch(e){
     if(e&&e.cancelled){syncBusyUI(false,"Sync cancelled. Nothing was changed.");return}
+    if(e&&e.network&&ON_SHOP){syncBusyUI(false,"Couldn’t reach the shop, so nothing was changed. Check your connection and try again.");return}
     if(e&&e.network&&via){syncBusyUI(false,"Your Deal watcher tab stopped answering, so nothing was changed. Keep that tab open and try again.");return}
     if(e&&e.network){setSyncState({blocked:true});syncBusyUI(false,"");showBridge(mode,since);return}
     syncBusyUI(false,`Sync failed: ${e&&e.message||e}. Nothing was changed.`);
@@ -925,7 +938,7 @@ function openShopTab(){const b=$("bridge");const h=new URLSearchParams({"bfa-mod
   const w=window.open(`${SHOP_URL}#${h}`,"bfa-shop");shopWin=w;
   syncBusyUI(true,"Waiting for the shop tab. On that tab, click your “BFA Sync” bookmark.");$("syncCancel").hidden=false;
   if(!w)syncBusyUI(false,"Your browser blocked the new tab. Allow pop-ups for this page and try again.")}
-async function copyConsole(){try{const code=await (await fetch(new URL("bfa-sync.js",location.href).href,{cache:"no-store"})).text();
+async function copyConsole(){try{const code=await (await fetch(new URL("bfa-sync.js",document.baseURI).href,{cache:"no-store"})).text();
   await navigator.clipboard.writeText(`window.__BFA_PAGE_ORIGIN=${JSON.stringify(location.origin)};\n${code}`);toast("Copied. Paste it into the console on the shop tab and press Enter.")}catch(e){toast("Couldn’t copy the script. Open bfa-sync.js from this site and copy it by hand.",true)}}
 window.addEventListener("message",e=>{
   if(!/^https:\/\/(www\.)?buyfromauction\.in$/.test(e.origin))return;const d=e.data;if(!d||d.source!=="bfa-sync")return;
@@ -986,7 +999,7 @@ let shopWin=null,booted=false,liveBusy=false;
 const watchOn=()=>!!WATCH.win&&Date.now()-WATCH.seen<150e3;
 function watchHello(w){try{if(!w||w.closed)return}catch(e){return}
   for(const o of [SHOP.origin,SHOP.origin.replace("://","://www.")]){try{w.postMessage({source:"bfa-finder",v:1,type:"hello"},o)}catch(e){}}}
-function watchPing(){watchHello(window.opener);watchHello(shopWin);
+function watchPing(){watchHello(window.opener);watchHello(shopWin);if(window.parent!==window)watchHello(window.parent);
   if(WATCH.win&&!watchOn()){WATCH.win=null;WATCH.snap=null;syncInfo();setSub();liveInfo()}}
 window.addEventListener("message",e=>{
   if(!SHOP_RX.test(e.origin)||!e.source)return;const d=e.data;if(!d||d.source!=="bfa-watcher")return;
@@ -1063,7 +1076,7 @@ try{D=await loadData()}catch(e){loadErr=e.message;
   document.body.insertAdjacentHTML("afterbegin",`<div style="padding:14px;background:#fee;color:#900;font:14px sans-serif">Could not load your data link (${esc(loadErr)}). Showing the default list instead. Check the link is public ("Anyone with the link") and the sheet has title, sale price and MRP columns.</div>`)}
 ENR=D.enr;BUILTIN.asOf=D.asOf||"";
 items=fromBuiltIn();probe();setSub();buildCats();buildFilters();buildRail();render(true);srcInfo();
-try{const v=await IDB.get("dataset");if(v&&v.rows&&v.rows.length&&v.bv!==BUILTIN.asOf){await IDB.del("dataset");toast(`The built-in list is now the ${fmtD(BUILTIN.asOf)} export, so earlier uploads were cleared. Add new deltas on top of it.`)}
+try{const v=await IDB.get("dataset");if(v&&v.rows&&v.rows.length&&v.bv&&BUILTIN.asOf&&v.bv!==BUILTIN.asOf){await IDB.del("dataset");toast(`The built-in list is now the ${fmtD(BUILTIN.asOf)} export, so earlier uploads were cleared. Add new deltas on top of it.`)}
   else if(v&&v.rows&&v.rows.length){setItems(unpack(v.rows),v.src);toast(`Showing your updated list (${items.length.toLocaleString("en-IN")} items). Use “Update data” to change it.`)}}catch(e){}
 booted=true;liveInfo()})();
 </script>
