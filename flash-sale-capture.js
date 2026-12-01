@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BuyFromAuction Deal Watcher
 // @namespace    bfa-deal-watcher
-// @version      2.2.0
+// @version      2.3.0
 // @description  Checks BuyFromAuction's newest listings every 10 seconds (you can change it) from noon to 7 PM, shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click.
 // @match        https://buyfromauction.in/*
 // @match        https://www.buyfromauction.in/*
@@ -23,7 +23,8 @@
 //                  in a new tab, so this tab keeps watching. Clicking a desktop alert does the same.
 //   New listings   every listing the watcher sees arrive, newest at the top. Earlier ones stay where
 //                  they are, so you can scroll back through the day. Search, sort (newest, price,
-//                  discount) and an in-stock filter sit above the list.
+//                  discount), a Condition menu and an in-stock filter sit above the list.
+//   Each listing and alert shows the shop's condition grade (e.g. "Prime > Good Condition").
 //   Big view       fills the screen with large pictures (Esc goes back to the small panel).
 //   Check every … sec   how often to check (10 by default). This browser remembers what you type.
 
@@ -170,6 +171,13 @@
   const brandOf = (p) =>
     (p.attributes || []).find((a) => a.taxonomy === 'pa_brand')?.terms?.map((t) => t.name).join(' ') || '';
   const textOf = (p) => norm(`${p.name} ${brandOf(p)}`);
+  // The shop's Condition attribute (pa_condition) reads like "Brand:Interio By GodrejCondition:Prime > Good Condition";
+  // keep what follows the last "Condition:" ("Prime > Good Condition").
+  const conditionOf = (p) => {
+    const a = (p.attributes || []).find((x) => x.taxonomy === 'pa_condition' || /^condition$/i.test(x.name || ''));
+    const raw = decode((a?.terms || []).map((t) => t.name).join(', '));
+    return raw.split(/condition\s*:/i).pop().replace(/\s+/g, ' ').trim();
+  };
   const money = (p, key) => Number(p.prices?.[key] || 0) / 10 ** (p.prices?.currency_minor_unit ?? 2);
   const discountPct = (p) => {
     const mrp = money(p, 'regular_price'), price = money(p, 'price');
@@ -327,7 +335,7 @@
 
   // Node test hook: `node -e "const w=require('./flash-sale-capture.js')"`
   if (typeof window === 'undefined') {
-    module.exports = { parseSpecs, evaluate, feedArrivals, WATCHLIST, SETTINGS, MATCHERS, windowAt, nextWindowStart };
+    module.exports = { parseSpecs, evaluate, feedArrivals, conditionOf, WATCHLIST, SETTINGS, MATCHERS, windowAt, nextWindowStart };
     return;
   }
 
@@ -362,7 +370,7 @@
   let view = load(VIEW, { matches: [], feed: [] });
   let viewJson = '';
   const saveView = () => { const j = JSON.stringify(view); if (j !== viewJson && store(VIEW, j)) viewJson = j; };
-  const prefs = load(PREFS, { tab: 'matches', min: false, big: false, feedSeen: 0, feedSort: 'new', feedStock: false });
+  const prefs = load(PREFS, { tab: 'matches', min: false, big: false, feedSeen: 0, feedSort: 'new', feedStock: false, feedCond: '' });
   const savePrefs = () => store(PREFS, prefs);
   const onCartPage = /^\/(cart|checkout)(\/|$)/.test(location.pathname);
   let minimized = !!prefs.min || onCartPage;    // on cart/checkout, start small so the order form stays visible
@@ -477,10 +485,10 @@
   }
   // The few fields the panel needs: small enough to keep in this browser and share with other tabs.
   const slim = (p) => {
-    const img = p.images?.[0]?.thumbnail || p.images?.[0]?.src || '', big = bigImage(p.images?.[0]);
+    const img = p.images?.[0]?.thumbnail || p.images?.[0]?.src || '', big = bigImage(p.images?.[0]), cond = conditionOf(p);
     return {
       id: p.id, name: decode(p.name), price: money(p, 'price'), mrp: money(p, 'regular_price'),
-      img, ...(big && big !== img ? { big } : {}), link: p.permalink || '',
+      img, ...(big && big !== img ? { big } : {}), ...(cond ? { cond } : {}), link: p.permalink || '',
       inStock: !!(p.is_in_stock && p.is_purchasable),
     };
   };
@@ -859,7 +867,7 @@
     flashTitle(fresh.length);
     console.log(`%c[BFA watcher] ${fresh.length} new match(es)`, 'font-weight:bold;color:#C8372D');
     console.table(fresh.map(({ p, rule, note }) => ({
-      watch: rule.label, name: decode(p.name), price: money(p, 'price'),
+      watch: rule.label, name: decode(p.name), condition: conditionOf(p), price: money(p, 'price'),
       mrp: money(p, 'regular_price'), off: discountPct(p) + '%', detail: note, link: p.permalink,
     })));
     if (minimized) setMin(false);                 // bring the match into view
@@ -870,7 +878,8 @@
       const item = slim(p);
       try {
         const n = new Notification(`${rule.label}: ₹${inr(item.price)} (${discountPct(p)}% off)`, {
-          body: `${item.name.slice(0, 110)}\n${note === 'match' ? '' : note + '\n'}Click to buy: puts it in your cart and opens checkout.`,
+          body: `${item.name.slice(0, 110)}\n${[note === 'match' ? '' : note, item.cond].filter(Boolean).map((s) => s + '\n').join('')}`
+            + 'Click to buy: puts it in your cart and opens checkout.',
           icon: item.img || undefined, tag: 'bfa-' + p.id, requireInteraction: true,
         });
         n.onclick = (e) => { e.preventDefault(); n.close(); buyNow(item); };
@@ -950,6 +959,8 @@
   .tools .q{flex:1 1 150px;min-width:0;font:inherit;font-size:14px;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
   .tools select{font:inherit;font-size:14px;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:5px 6px}
   .instock{display:inline-flex;align-items:center;gap:5px;font-size:13px;white-space:nowrap;cursor:pointer}
+  .tools .cond{max-width:220px}
+  .tag.cond{color:var(--muted);background:transparent;box-shadow:inset 0 0 0 1px var(--line);font-weight:600}
   .shown{font-size:12px;color:var(--muted);white-space:nowrap}
   .panel:not(.big) .shown{display:none}
   .tab{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;font:inherit;font-size:14px;font-weight:600;color:var(--muted);
@@ -1058,6 +1069,7 @@
             <option value="high">Price: high to low</option>
             <option value="off">Biggest discount</option>
           </select>
+          <select class="cond" aria-label="Condition" hidden><option value="">Any condition</option></select>
           <label class="instock"><input type="checkbox"> In stock</label>
           <span class="shown"></span>
         </div>
@@ -1107,8 +1119,9 @@
       tabs: [...root.querySelectorAll('.tab')], matches: $('[data-list="matches"]'), feed: $('[data-list="feed"]'),
       jump: $('.jump'), bigBtn: $('[data-a="big"]'), minBtn: $('[data-a="min"]'),
       tools: $('.tools'), q: $('.tools .q'), sort: $('.tools .sort'), stock: $('.instock input'), shown: $('.shown'),
+      cond: $('.tools .cond'),
     };
-    matchesHtml = null;
+    matchesHtml = null; condOptions = null;
     if (!Object.hasOwn(SORTS, prefs.feedSort)) prefs.feedSort = 'new';
     ui.sort.value = prefs.feedSort;
     ui.stock.checked = !!prefs.feedStock;
@@ -1121,6 +1134,7 @@
     ui.q.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { feedQuery = ui.q.value; feedFromTop(); }, 150); });
     ui.sort.addEventListener('change', () => { prefs.feedSort = ui.sort.value; savePrefs(); feedFromTop(); });
     ui.stock.addEventListener('change', () => { prefs.feedStock = ui.stock.checked; savePrefs(); feedFromTop(); });
+    ui.cond.addEventListener('change', () => { prefs.feedCond = ui.cond.value; savePrefs(); feedFromTop(); });
     ui.feed.addEventListener('scroll', () => {
       if (ui.feed.scrollTop < 8) awayAt = 0; else if (!awayAt) awayAt = Date.now();
       if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderJump(); });
@@ -1327,7 +1341,7 @@
     const off = offPct(m), id = esc(String(m.id)), fresh = isNewMatch(m);
     return `<div class="card${fresh ? ' new' : ''}">${thumb(m, big)}<div class="info">`
       + `<div class="tags">${fresh ? '<span class="tag new">NEW</span>' : ''}<span class="tag">${esc(m.rule)}</span>`
-      + `${m.note && m.note !== 'match' ? `<span>${esc(m.note)}</span>` : ''}</div>`
+      + `${m.note && m.note !== 'match' ? `<span>${esc(m.note)}</span>` : ''}${m.cond ? `<span class="tag cond">${esc(m.cond)}</span>` : ''}</div>`
       + `<div class="nm">${esc(m.name)}</div>`
       + `<div class="pr"><b>₹${inr(m.price)}</b>${off ? `<s>₹${inr(m.mrp)}</s><span class="off">${off}% off</span>` : ''}</div>`
       + cartLine(m.id)
@@ -1356,12 +1370,14 @@
     high: (a, b) => b.price - a.price,
     off: (a, b) => offPct(b) - offPct(a),
   };
-  let feedQuery = '', feedPlace = null, awayAt = 0;
+  let feedQuery = '', feedPlace = null, awayAt = 0, condOptions = null;
   const feedShown = () => !!ui && !minimized && prefs.tab === 'feed';
 
+  // Search looks at the name and the condition; the Condition menu narrows to one condition.
   function feedItems() {
     const words = norm(feedQuery).split(' ').filter(Boolean);
-    const items = view.feed.filter((f) => (!prefs.feedStock || f.inStock) && words.every((w) => norm(f.name).includes(w)));
+    const items = view.feed.filter((f) => (!prefs.feedStock || f.inStock) && (!prefs.feedCond || f.cond === prefs.feedCond)
+      && words.every((w) => norm(`${f.name} ${f.cond || ''}`).includes(w)));
     const by = SORTS[prefs.feedSort];
     return by ? items.sort((a, b) => by(a, b) || b.t - a.t) : items;
   }
@@ -1372,7 +1388,8 @@
     return `<div class="row${recent ? ' recent' : ''}${f.inStock ? '' : ' gone'}" data-key="p${id}" data-id="${id}" data-t="${f.t}">${thumb(f, big)}`
       + `<div class="info"><div class="nm">${esc(f.name)}</div>`
       + `<div class="pr"><b>₹${inr(f.price)}</b>${off ? `<s>₹${inr(f.mrp)}</s><span class="off">${off}% off</span>` : ''}</div>`
-      + `<div class="tags">${f.match ? `<span class="tag hit">Match: ${esc(f.match)}</span>` : ''}${f.inStock ? '' : '<span class="tag">Sold out</span>'}${cartTag(f.id)}`
+      + `<div class="tags">${f.match ? `<span class="tag hit">Match: ${esc(f.match)}</span>` : ''}${f.cond ? `<span class="tag cond">${esc(f.cond)}</span>` : ''}`
+      + `${f.inStock ? '' : '<span class="tag">Sold out</span>'}${cartTag(f.id)}`
       + `${grouped || f.base ? '' : `<span class="seen">${esc(when(f.t))}</span>`}</div></div>`
       + `<div class="side">${f.inStock ? `<button class="btn primary sm" data-a="buy" data-id="${id}" type="button">Buy now</button>` : ''}`
       + `${safeUrl(f.link) ? `<a href="${esc(f.link)}" target="_blank" rel="noopener">View</a>` : ''}</div></div>`;
@@ -1381,7 +1398,23 @@
   const batchRow = (f, n) => `<div class="batch" data-key="b${f.t}${f.base ? 'x' : ''}">`
     + `${esc(f.base ? `Already listed at ${when(f.t)}, when watching started` : `${when(f.t, true)} · ${n} new`)}</div>`;
 
+  // The Condition menu lists the conditions seen in the feed, most common first. It is rebuilt only when
+  // a new condition turns up, so an open menu isn't disturbed by each check.
+  function renderCondOptions() {
+    const counts = new Map();
+    for (const f of view.feed) if (f.cond) counts.set(f.cond, (counts.get(f.cond) || 0) + 1);
+    const list = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([c]) => c);
+    if (prefs.feedCond && !counts.has(prefs.feedCond)) list.push(prefs.feedCond);    // keep the chosen one listed
+    ui.cond.hidden = !list.length;
+    const sig = list.join('\n');
+    if (sig === condOptions) return;
+    condOptions = sig;
+    ui.cond.innerHTML = '<option value="">Any condition</option>' + list.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+    ui.cond.value = prefs.feedCond || '';
+  }
+
   function renderFeed() {
+    renderCondOptions();
     const box = ui.feed, big = isBig(), items = feedItems(), grouped = prefs.feedSort === 'new';
     const nodes = [];
     if (!view.feed.length) {
@@ -1389,8 +1422,9 @@
         + 'The ones already here stay put, so you can scroll back through the day.</div>' });
     } else if (!items.length) {
       const q = feedQuery.trim();
+      const tips = [prefs.feedCond && 'choose Any condition', prefs.feedStock && 'untick In stock', 'try another search'].filter(Boolean);
       nodes.push({ key: 'none', html: `<div class="empty" data-key="none"><b>Nothing here${q ? ` matches "${esc(q)}"` : ''}.</b>`
-        + `${prefs.feedStock ? 'Untick In stock to include sold listings, or try another search.' : 'Try another search.'}</div>` });
+        + `${esc(tips.join(', ').replace(/^./, (c) => c.toUpperCase()).replace(/, ([^,]*)$/, ' or $1'))}.</div>` });
     } else {
       items.forEach((f, i) => {
         const prev = items[i - 1];
@@ -1484,7 +1518,7 @@
     unwatch(id) { state.extraRules = state.extraRules.filter((r) => r.id !== id); save(); tick({ full: true }); return rules().map((r) => r.id); },
     rules,
     matches: () => view.matches.map((m) => ({ watch: m.rule, name: m.name, price: m.price, detail: m.note, link: m.link })),
-    feed: () => view.feed.map((f) => ({ seen: new Date(f.t).toLocaleString(), name: f.name, price: f.price, inStock: f.inStock, match: f.match || '', link: f.link })),
+    feed: () => view.feed.map((f) => ({ seen: new Date(f.t).toLocaleString(), name: f.name, condition: f.cond || '', price: f.price, inStock: f.inStock, match: f.match || '', link: f.link })),
     /** Empty the "New listings" screen; the next check starts it again from what's listed then. */
     clearFeed() { view.feed = []; saveView(); render(); },
     scanNow: () => tick({ full: true }),
