@@ -37,6 +37,9 @@
   }
 
   async function getJSON(url, o) {
+    // o.fetch: another way to make the request, with the same signature as fetch. The Clearance finder
+    // page passes one that asks a Deal watcher tab on the shop to make it, which the browser allows.
+    const doFetch = typeof o.fetch === "function" ? o.fetch : fetch;
     let last;
     for (let attempt = 0; attempt <= o.retries; attempt++) {
       if (o.signal && o.signal.aborted) throw cancelledError();
@@ -46,7 +49,7 @@
       let timedOut = false;
       const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, o.timeoutMs);
       try {
-        const res = await fetch(url, {
+        const res = await doFetch(url, {
           credentials: "omit",
           cache: "no-store",
           headers: { Accept: "application/json" },
@@ -102,6 +105,7 @@
   /**
    * Reads in-stock products in the price range.
    * since (optional ISO date): only products published after that moment.
+   * fetch (optional): used instead of the browser's fetch for every request.
    * Returns { rows, total, syncedAt, warnings }.
    */
   async function run(options) {
@@ -221,7 +225,7 @@
     return "\uFEFF" + [head].concat(rows.map((r) => [r.id, r.t, r.s, r.r, r.u, r.img, r.pub, true])).map((l) => l.map(cell).join(",")).join("\r\n");
   }
 
-  const api = { run, toCSV, defaults: DEFAULTS, version: "1.0" };
+  const api = { run, toCSV, defaults: DEFAULTS, version: "1.1" };
   if (typeof window !== "undefined") window.BFASync = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 

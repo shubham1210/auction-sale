@@ -123,6 +123,9 @@ h2{font-size:22px;font-weight:800;font-stretch:112%;letter-spacing:-.01em;margin
 .count b{color:var(--ink)}
 .toolbar select{padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:14px}
 .fbtn{display:none;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 12px;font-weight:600;cursor:pointer}
+.liveb{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;margin-bottom:14px;padding:10px 12px 10px 14px;border:1px solid var(--accent);border-radius:12px;background:var(--okbg);font-size:14px}
+.liveb[hidden]{display:none}
+.liveb span{flex:1 1 260px}
 .active{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;min-height:0}
 .active:empty{display:none}
 .achip{display:inline-flex;align-items:center;gap:6px;background:var(--soft);border:0;border-radius:999px;padding:5px 10px;font-size:13px;cursor:pointer}
@@ -347,6 +350,7 @@ footer p{max-width:80ch;margin:0 0 8px}
           <option value="phi">Price: high to low</option>
         </select></label>
       </div>
+      <div class="liveb" id="liveBar" role="status" hidden><span id="liveMsg"></span><button class="btn pri" id="liveGo" type="button">Update the list</button></div>
       <div class="active" id="active"></div>
       <div class="grid" id="grid"></div>
       <button class="more" id="more" type="button">Show more</button>
@@ -518,7 +522,9 @@ const isPL=x=>x.pl??(x.pl=PLRX.test(x.t));
 let imgOK=null; // null unknown, true/false after probe
 let cur=[];
 
-function setSub(){const ls=(()=>{try{const v=JSON.parse(localStorage.getItem("bfa-sync")||"{}");return v.bv===BUILTIN.asOf&&v.lastAt?v.lastAt:""}catch(e){return ""}})();if(ls){$("sub").textContent=`Synced with BuyFromAuction ${new Date(ls).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}`;return}$("sub").textContent=SRC.kind==="builtin"?`BuyFromAuction in-stock list, updated ${fmtD(SRC.asOf)} 2026`:(SRC.deltas&&SRC.deltas.length?`Your list, last updated ${SRC.deltas[SRC.deltas.length-1].loaded} with ${SRC.deltas[SRC.deltas.length-1].name}`:`From your file ${SRC.name}`)}
+function setSub(){const ls=(()=>{try{const v=JSON.parse(localStorage.getItem("bfa-sync")||"{}");return v.bv===BUILTIN.asOf&&v.lastAt?v.lastAt:""}catch(e){return ""}})();
+  const t=ls?`Synced with BuyFromAuction ${new Date(ls).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}`:SRC.kind==="builtin"?`BuyFromAuction in-stock list, updated ${fmtD(SRC.asOf)} 2026`:(SRC.deltas&&SRC.deltas.length?`Your list, last updated ${SRC.deltas[SRC.deltas.length-1].loaded} with ${SRC.deltas[SRC.deltas.length-1].name}`:`From your file ${SRC.name}`);
+  $("sub").textContent=t+(watchOn()?" · Deal watcher connected":"")}
 
 /* image helpers */
 function imgTag(x){
@@ -826,7 +832,7 @@ function probe(){const first=items.find(x=>x.img);if(!first){imgOK=false;return}
 function setItems(list,src,showUpd){items=list;SRC=src;closeAll();
   Object.assign(st,{q:"",cat:"",tiers:new Set(),pmin:null,pmax:null,dfrom:"",dto:"",photo:"any",brand:"any",mk:false,units:false,hide:false,savedOnly:false,upd:!!showUpd,shown:PAGE});
   $("q").value="";$("pmin").value="";$("pmax").value="";["fMk","fUnits","fHide"].forEach(i=>$(i).checked=false);
-  setSub();srcInfo();buildCats();buildFilters();buildRail();render(true)}
+  setSub();srcInfo();buildCats();buildFilters();buildRail();render(true);liveInfo()}
 function srcInfo(){
   const n=items.length.toLocaleString("en-IN");
   const base=SRC.kind==="builtin"||SRC.base==="builtin"?`the built-in list from ${fmtD(BUILTIN.asOf)} 2026`:`your full list <b>${esc(SRC.base||SRC.name)}</b>`;
@@ -887,10 +893,11 @@ function syncState(){try{const v=JSON.parse(localStorage.getItem(SYNC_KEY)||"{}"
 function setSyncState(p){try{localStorage.setItem(SYNC_KEY,JSON.stringify(Object.assign(syncState(),p,{bv:BUILTIN.asOf})))}catch(e){}}
 const fmtDT=iso=>{const d=new Date(iso);if(isNaN(d))return "";return d.toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})};
 function syncSince(){const s=syncState();if(s.lastAt)return new Date(Date.parse(s.lastAt)-15*60e3).toISOString();return MAXD?`${MAXD}T00:00:00Z`:""}
-function syncInfo(){const s=syncState();
-  $("syncInfo").innerHTML=(s.lastAt?`Last synced <b>${esc(fmtDT(s.lastAt))}</b> (${esc(s.lastMode==="full"?"full refresh":"new items")}).`:`Not synced yet. The first time, run a <b>Full refresh</b> so the list covers the whole shop filter.`)+` Shop filter: in stock, ₹${SHOP.minPrice.toLocaleString("en-IN")} to ₹${SHOP.maxPrice.toLocaleString("en-IN")}.`;
+function syncInfo(){const s=syncState(),via=watchOn();
+  $("syncInfo").innerHTML=(s.lastAt?`Last synced <b>${esc(fmtDT(s.lastAt))}</b> (${esc(s.lastMode==="full"?"full refresh":"new items")}).`:`Not synced yet. The first time, run a <b>Full refresh</b> so the list covers the whole shop filter.`)+` Shop filter: in stock, ₹${SHOP.minPrice.toLocaleString("en-IN")} to ₹${SHOP.maxPrice.toLocaleString("en-IN")}.`
+    +(via?` <b>Connected to your Deal watcher tab</b>, so syncs read the shop through it and no bookmark is needed.`:"");
   $("syncFull").classList.toggle("pri",!s.lastAt);$("syncNew").classList.toggle("pri",!!s.lastAt);
-  $("bridgeNote").hidden=!s.blocked;
+  $("bridgeNote").hidden=!s.blocked;if(via&&!syncBusy)$("bridge").hidden=true;
   const ok=!!window.BFASync;$("syncMissing").hidden=ok;$("syncNew").disabled=$("syncFull").disabled=!ok||syncBusy;
 }
 function bookmarkHref(){const src=new URL("bfa-sync.js",location.href).href;
@@ -900,13 +907,14 @@ function syncBusyUI(on,msg){syncBusy=on;$("syncProg").hidden=!on&&!msg;$("syncCa
 async function startSync(mode){
   if(syncBusy||!window.BFASync)return;syncMode=mode;
   const since=mode==="new"?syncSince():"";if(mode==="new"&&!since){mode=syncMode="full"}
-  const s=syncState();
-  if(s.blocked){showBridge(mode,since);return}
-  syncCtl=new AbortController();syncBusyUI(true,"Connecting to the shop…");
-  try{const res=await BFASync.run({origin:SHOP.origin,minPrice:SHOP.minPrice,maxPrice:SHOP.maxPrice,since,signal:syncCtl.signal,onProgress:syncProgress});
+  const s=syncState(),via=watchOn();
+  if(s.blocked&&!via){showBridge(mode,since);return}
+  syncCtl=new AbortController();syncBusyUI(true,via?"Reading the shop through your Deal watcher tab…":"Connecting to the shop…");
+  try{const res=await BFASync.run({origin:SHOP.origin,minPrice:SHOP.minPrice,maxPrice:SHOP.maxPrice,since,signal:syncCtl.signal,onProgress:syncProgress,fetch:via?watchFetch:undefined});
     syncBusyUI(false,"");applySync(mode,res.rows,res.syncedAt,res.warnings);
   }catch(e){
     if(e&&e.cancelled){syncBusyUI(false,"Sync cancelled. Nothing was changed.");return}
+    if(e&&e.network&&via){syncBusyUI(false,"Your Deal watcher tab stopped answering, so nothing was changed. Keep that tab open and try again.");return}
     if(e&&e.network){setSyncState({blocked:true});syncBusyUI(false,"");showBridge(mode,since);return}
     syncBusyUI(false,`Sync failed: ${e&&e.message||e}. Nothing was changed.`);
   }finally{syncCtl=null}
@@ -914,7 +922,7 @@ async function startSync(mode){
 function showBridge(mode,since){syncMode=mode;$("bridge").hidden=false;$("bridge").dataset.mode=mode;$("bridge").dataset.since=since||"";
   $("bmk").href=bookmarkHref();$("syncProg").hidden=true;syncInfo()}
 function openShopTab(){const b=$("bridge");const h=new URLSearchParams({"bfa-mode":b.dataset.mode||"new","bfa-since":b.dataset.since||"","bfa-min":SHOP.minPrice,"bfa-max":SHOP.maxPrice});
-  const w=window.open(`${SHOP_URL}#${h}`,"bfa-shop");
+  const w=window.open(`${SHOP_URL}#${h}`,"bfa-shop");shopWin=w;
   syncBusyUI(true,"Waiting for the shop tab. On that tab, click your “BFA Sync” bookmark.");$("syncCancel").hidden=false;
   if(!w)syncBusyUI(false,"Your browser blocked the new tab. Allow pop-ups for this page and try again.")}
 async function copyConsole(){try{const code=await (await fetch(new URL("bfa-sync.js",location.href).href,{cache:"no-store"})).text();
@@ -945,7 +953,7 @@ async function applySync(mode,rawRows,syncedAt,warnings){
     const list=finish(groups.map(g=>({...g,upd:g.us.some(u=>!prev.has(u))})));
     const fresh=list.filter(x=>x.upd).length;const now=new Set(rows.map(r=>r.u));const gone=items.filter(x=>!x.us.some(u=>now.has(u))).length;
     setItems(list,{kind:"file",name:`Full sync ${when}`,base:`a full sync on ${when}`,deltas:[],loaded:when,used:rows.length,skipped:0},fresh>0);
-    await save();setSyncState({lastAt:syncedAt,lastMode:"full"});setSub();
+    await save();setSyncState({lastAt:syncedAt,lastMode:"full",fullAt:syncedAt});setSub();
     toast(`Full refresh done: ${list.length.toLocaleString("en-IN")} items in stock, ${fresh.toLocaleString("en-IN")} new since your last list, ${gone.toLocaleString("en-IN")} sold out or removed.${warnings.length?" "+warnings[0]:""}`);
   }else{
     const m=mergeDelta(items,groups);
@@ -955,7 +963,7 @@ async function applySync(mode,rawRows,syncedAt,warnings){
     await save();setSyncState({lastAt:syncedAt,lastMode:"new"});setSub();
     toast(m.added+m.updated+m.units?`Synced: ${m.added.toLocaleString("en-IN")} new item${m.added===1?"":"s"}${m.units?`, ${m.units} extra units`:""}${m.updated?`, ${m.updated} repriced`:""}. Showing what’s new.${warnings.length?" "+warnings[0]:""}`:"Synced: no new products since your last sync.");
   }
-  syncInfo();
+  syncInfo();liveInfo();
 }
 $("syncBtn").onclick=e=>{e.stopPropagation();const p=$("syncPop");p.hidden=!p.hidden;$("syncBtn").setAttribute("aria-expanded",!p.hidden);if(!p.hidden){$("pop").hidden=true;syncInfo()}};
 document.addEventListener("click",e=>{if(!$("syncPop").hidden&&!e.target.closest("#syncPop")&&!e.target.closest("#syncBtn")){$("syncPop").hidden=true;$("syncBtn").setAttribute("aria-expanded","false")}});
@@ -965,6 +973,89 @@ $("openShop").onclick=openShopTab;$("copyConsole").onclick=copyConsole;
 $("tryDirect").onclick=()=>{setSyncState({blocked:false});$("bridge").hidden=true;startSync(syncMode)};
 $("bmk").addEventListener("click",e=>{e.preventDefault();toast("Drag this button to your bookmarks bar instead of clicking it here.")});
 
+/* ---------- Deal watcher link (optional) ----------
+   The Deal watcher userscript runs on buyfromauction.in, where the browser lets it read the shop. If its tab
+   opened this page (its "Clearance finder" button), or this page opened its tab ("Open the shop tab"), it
+   answers here. Sync then reads the shop through that tab, so no bookmark is needed, and the listings the
+   watcher sees show up in a banner as they arrive. Without the watcher, nothing on this page changes.
+   Messages: here -> watcher  hello, fetch {id,url}
+             watcher -> here  hello, fetched {id,status,headers,body}, live {rows,gone}   */
+const SHOP_RX=/^https:\/\/(www\.)?buyfromauction\.in$/;
+const WATCH={win:null,origin:"",seen:0,snap:null,wait:new Map(),seq:0};
+let shopWin=null,booted=false,liveBusy=false;
+const watchOn=()=>!!WATCH.win&&Date.now()-WATCH.seen<150e3;
+function watchHello(w){try{if(!w||w.closed)return}catch(e){return}
+  for(const o of [SHOP.origin,SHOP.origin.replace("://","://www.")]){try{w.postMessage({source:"bfa-finder",v:1,type:"hello"},o)}catch(e){}}}
+function watchPing(){watchHello(window.opener);watchHello(shopWin);
+  if(WATCH.win&&!watchOn()){WATCH.win=null;WATCH.snap=null;syncInfo();setSub();liveInfo()}}
+window.addEventListener("message",e=>{
+  if(!SHOP_RX.test(e.origin)||!e.source)return;const d=e.data;if(!d||d.source!=="bfa-watcher")return;
+  const was=watchOn();WATCH.win=e.source;WATCH.origin=e.origin;WATCH.seen=Date.now();
+  if(d.type==="fetched"){const f=WATCH.wait.get(d.id);if(f)f(d)}
+  else if(d.type==="live"){WATCH.snap={rows:Array.isArray(d.rows)?d.rows:[],gone:Array.isArray(d.gone)?d.gone:[]};liveInfo()}
+  else if(d.type==="hello"&&!d.reply)watchHello(e.source);
+  if(was)return;
+  syncInfo();setSub();
+  // Waiting for the tab from "Open the shop tab"? Its watcher can run the sync; no bookmark needed.
+  if(syncBusy&&!syncCtl&&!$("bridge").hidden){const mode=$("bridge").dataset.mode||syncMode;$("bridge").hidden=true;syncBusyUI(false,"");startSync(mode)}
+});
+// Same signature as fetch, for BFASync.run: the watcher tab makes the request and sends the answer back.
+function watchFetch(url,opts={}){return new Promise((resolve,reject)=>{
+  const sig=opts.signal,id=++WATCH.seq;let t=0;
+  const end=()=>{clearTimeout(t);WATCH.wait.delete(id);if(sig)sig.removeEventListener("abort",abort)};
+  const abort=()=>{end();reject(new DOMException("The request was cancelled","AbortError"))};
+  if(sig&&sig.aborted)return abort();
+  if(!watchOn())return reject(new TypeError("The Deal watcher tab isn’t connected"));
+  if(sig)sig.addEventListener("abort",abort,{once:true});
+  t=setTimeout(()=>{end();reject(new TypeError("The Deal watcher tab didn’t answer"))},60e3);
+  WATCH.wait.set(id,d=>{end();const s=Number(d.status);
+    if(!(s>=200&&s<=599))return reject(new TypeError(`The Deal watcher tab couldn’t reach the shop (${String(d.error||"no answer").slice(0,120)})`));
+    try{resolve(new Response([204,205,304].includes(s)?null:String(d.body??""),{status:s,headers:d.headers&&typeof d.headers==="object"?d.headers:{}}))}
+    catch(e){reject(new TypeError("The Deal watcher tab sent an answer this page can’t read"))}});
+  try{WATCH.win.postMessage({source:"bfa-finder",v:1,type:"fetch",id,url:String(url)},WATCH.origin)}catch(e){end();reject(new TypeError("The Deal watcher tab is gone"))}
+})}
+// Only what the watcher saw change after this list was made counts; for anything older, the list knows better.
+// Any sync brings in new listings, but only a full refresh (or the built-in export) rechecks prices and stock.
+function liveCutoff(){const s=syncState(),t=v=>Date.parse(v||"")||0;
+  const built=(SRC.kind==="builtin"||SRC.base==="builtin")&&BUILTIN.asOf?t(BUILTIN.asOf+"T00:00:00Z"):0;
+  const full=Math.max(t(s.fullAt||(s.lastMode==="full"?s.lastAt:"")),built);
+  return {add:Math.max(t(s.lastAt),full),change:full}}
+function liveDiff(){const sn=WATCH.snap;if(!sn||!booted||!watchOn())return null;
+  const cut=liveCutoff(),byU=new Map();items.forEach(x=>x.us.forEach(u=>byU.set(u,x)));
+  const fresh=[],moved=[],gone=new Set(),seen=new Set();
+  for(const r of sn.rows){if(!r||typeof r!=="object")continue;
+    const s=Math.round(Number(r.s)),u=String(r.u||""),at=Number(r.at);if(!(s>=SHOP.minPrice&&s<=SHOP.maxPrice)||seen.has(u))continue;seen.add(u);
+    const x=byU.get(u);if(!x){if(at>cut.add)fresh.push(r)}else if(x.s!==s&&at>cut.change)moved.push(r)}
+  for(const g of sn.gone){const u=String(g&&g.u||"");if(Number(g&&g.at)>cut.change&&byU.has(u))gone.add(u)}
+  return {fresh,moved,gone:[...gone]}}
+function liveInfo(){const d=liveDiff(),pl=(n,one,many)=>`${n.toLocaleString("en-IN")} ${n===1?one:many}`;
+  const parts=d?[d.fresh.length&&pl(d.fresh.length,"new listing","new listings"),d.moved.length&&pl(d.moved.length,"price change","price changes"),d.gone.length&&pl(d.gone.length,"listing sold out","listings sold out")].filter(Boolean):[];
+  $("liveBar").hidden=!parts.length;if(parts.length)$("liveMsg").textContent=`Your Deal watcher has seen ${parts.join(", ")} that this list doesn’t show yet.`}
+// The shop's publish dates, as a sync would record them (the watcher only knows when it first saw a listing).
+async function liveDates(ids){const out=new Map(),list=[...new Set(ids.map(Number).filter(n=>Number.isSafeInteger(n)&&n>0))];
+  for(let i=0;i<list.length&&watchOn();i+=100){const b=list.slice(i,i+100);
+    try{const r=await watchFetch(`${SHOP.origin}/wp-json/wp/v2/product?include=${b.join(",")}&per_page=${b.length}&orderby=include&_fields=id,date_gmt`);
+      if(!r.ok)continue;const j=await r.json();(Array.isArray(j)?j:[]).forEach(x=>{const v=String(x&&x.date_gmt||"");if(/^\d{4}-\d{2}-\d{2}/.test(v))out.set(Number(x.id),v.slice(0,10))})}catch(e){}}
+  return out}
+async function applyLive(){const d=liveDiff();if(!d||liveBusy)return;liveBusy=true;$("liveGo").disabled=true;
+  try{const rows=[...d.fresh,...d.moved],dates=await liveDates(rows.map(r=>r.id)),was=new Map();
+    items.forEach(x=>x.us.forEach(u=>was.set(u,x.pub)));
+    const groups=groupSyncRows(cleanSyncRows(rows.map(r=>({...r,pub:dates.get(Number(r.id))||was.get(String(r.u))||r.pub}))));
+    const m=mergeDelta(items,groups),sold=new Set(d.gone);let units=0;
+    const kept=m.list.filter(x=>{const us=x.us.filter(u=>!sold.has(u));units+=x.us.length-us.length;if(!us.length)return false;
+      if(us.length<x.us.length){x.us=us;if(!us.includes(x.u))x.u=us[0]}return true});
+    const when=fmtDT(new Date().toISOString()),base=SRC.kind==="builtin"?"builtin":(SRC.base||SRC.name);
+    const deltas=[...(SRC.deltas||[]),{name:`Deal watcher ${when}`,loaded:when.split(",")[0],added:m.added,updated:m.updated}].slice(-20);
+    setItems(finish(kept),{kind:"file",name:`Deal watcher ${when}`,base,deltas,loaded:when,used:rows.length,skipped:0},m.added+m.updated+m.units>0);
+    await save();
+    const parts=[m.added&&`${m.added.toLocaleString("en-IN")} new item${m.added===1?"":"s"}`,m.units&&`${m.units} extra unit${m.units===1?"":"s"}`,m.updated&&`${m.updated} repriced`,units&&`${units} sold-out unit${units===1?"":"s"} removed`].filter(Boolean);
+    toast(parts.length?`From your Deal watcher: ${parts.join(", ")}.`:"Your list already has everything the Deal watcher has seen.");
+  }catch(e){toast(`Couldn’t update the list: ${e&&e.message||e}`,true)}
+  finally{liveBusy=false;$("liveGo").disabled=false;liveInfo()}}
+$("liveGo").onclick=applyLive;
+watchPing();setInterval(watchPing,30e3);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)watchPing()});
+
 (async()=>{
 let loadErr="";
 try{D=await loadData()}catch(e){loadErr=e.message;
@@ -973,7 +1064,8 @@ try{D=await loadData()}catch(e){loadErr=e.message;
 ENR=D.enr;BUILTIN.asOf=D.asOf||"";
 items=fromBuiltIn();probe();setSub();buildCats();buildFilters();buildRail();render(true);srcInfo();
 try{const v=await IDB.get("dataset");if(v&&v.rows&&v.rows.length&&v.bv!==BUILTIN.asOf){await IDB.del("dataset");toast(`The built-in list is now the ${fmtD(BUILTIN.asOf)} export, so earlier uploads were cleared. Add new deltas on top of it.`)}
-  else if(v&&v.rows&&v.rows.length){setItems(unpack(v.rows),v.src);toast(`Showing your updated list (${items.length.toLocaleString("en-IN")} items). Use “Update data” to change it.`)}}catch(e){}})();
+  else if(v&&v.rows&&v.rows.length){setItems(unpack(v.rows),v.src);toast(`Showing your updated list (${items.length.toLocaleString("en-IN")} items). Use “Update data” to change it.`)}}catch(e){}
+booted=true;liveInfo()})();
 </script>
 </body>
 </html>

@@ -8,7 +8,7 @@ A shopping-style page for browsing BuyFromAuction’s in-stock listings, with fi
 |---|---|
 | `index.html` | The page. It includes the 23 October 2026 export as its starting list. |
 | `bfa-sync.js` | The sync engine. The page uses it for the Sync button, and the “BFA Sync” bookmark loads it on the shop’s tab. Keep it in the same folder as `index.html`. |
-| `flash-sale-capture.js` | The deal watcher userscript. Checks newest listings every 10 seconds (change it in the panel's **Check every … sec** box) from noon until 7 PM in your computer's local time; full category/search checks run every 10 minutes. The panel has two screens: **Matches** (watched products in stock, each with a **Buy now** button that puts it in the cart and opens checkout in a new tab) and **New listings** (every listing as it arrives, newest on top, with a search box, sorting by newest, price or discount, a condition filter and an in-stock filter). Every listing, match and alert shows the shop's condition grade, for example "Prime > Good Condition". **Big view** fills the screen with large pictures; Esc returns to the small panel. Alerts beep for 2 seconds and show a desktop pop-up; clicking the pop-up buys the item the same way. |
+| `flash-sale-capture.js` | The deal watcher userscript. Checks newest listings every 10 seconds (change it in the panel's **Check every … sec** box) from noon until 7 PM in your computer's local time; full category/search checks run every 10 minutes. The panel has two screens: **Matches** (watched products in stock, each with a **Buy now** button that puts it in the cart and opens checkout in a new tab) and **New listings** (every listing as it arrives, newest on top, with a search box, sorting by newest, price or discount, a condition filter and an in-stock filter). Every listing, match and alert shows the shop's condition grade, for example "Prime > Good Condition". **Big view** fills the screen with large pictures; Esc returns to the small panel. Alerts beep for 2 seconds and show a desktop pop-up; clicking the pop-up buys the item the same way. **Clearance finder** opens the page in its own tab and keeps it supplied (see below). |
 
 Keep a buyfromauction.in tab open for the deal watcher to run. Checks do not overlap, so a slow scan can take longer than the interval; blocked requests retain the existing retry backoff. Update or reinstall the userscript to apply schedule changes. Click **Turn on alerts** in the panel once, then **Test alert** to check the sound and the pop-up.
 
@@ -42,9 +42,22 @@ If the shop blocks the bookmark too, use **copy the console version** in the Syn
 
 If the shop tab wasn’t opened from Clearance finder, it offers a CSV download instead. Upload that through **Update data → Add new products only**.
 
+## Using it with the deal watcher
+
+With the deal watcher userscript installed, one script runs both:
+
+- Click **Clearance finder** in the watcher panel. The page opens in its own tab and shows “Deal watcher connected” under its name. The panel button shows a ✓ while the page is open.
+- While both tabs are open, **Sync** reads the shop through the watcher tab. The browser allows that, so you don't need the bookmark. If you open Clearance finder some other way and click **Open the shop tab**, the watcher on that tab runs the sync the same way.
+- When the watcher sees new listings, price changes or sold-out items that your list doesn't show yet, a banner above the results gives the counts. **Update the list** adds them with the shop's publish dates and filters the page to what changed.
+- Clearance finder still works on its own, in any browser, and syncs the way it did before.
+
+The watcher opens the address in `finderUrl` in its SETTINGS. Change it if your GitHub Pages address is different. The watcher tab only forwards requests for the shop's public product lists, and sends them without your login cookies.
+
+The banner only counts what the watcher saw after your list was made: new listings since your last sync, and price or stock changes since your last full refresh. The watcher only learns an item has sold out if the shop still returns it as out of stock, which it often doesn't, so run a full refresh now and then to clear sold items.
+
 ## Where your data lives
 
-Everything stays in your browser: the synced list in IndexedDB, saved items and sync times in local storage. Nothing is sent anywhere except the read-only requests to buyfromauction.in. Another browser or device starts from the built-in list.
+Everything stays in your browser: the synced list in IndexedDB, saved items and sync times in local storage. Nothing is sent anywhere except the read-only requests to buyfromauction.in. The watcher tab and Clearance finder exchange messages inside your browser. Another browser or device starts from the built-in list.
 
 ## Notes
 

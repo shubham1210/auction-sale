@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         BuyFromAuction Deal Watcher
 // @namespace    bfa-deal-watcher
-// @version      2.3.0
-// @description  Checks BuyFromAuction's newest listings every 10 seconds (you can change it) from noon to 7 PM, shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click.
+// @version      2.4.0
+// @description  Checks BuyFromAuction's newest listings every 10 seconds (you can change it) from noon to 7 PM, shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click. Also feeds the Clearance finder page and runs its syncs.
 // @match        https://buyfromauction.in/*
 // @match        https://www.buyfromauction.in/*
 // @match        http://buyfromauction.in/*
@@ -27,6 +27,10 @@
 //   Each listing and alert shows the shop's condition grade (e.g. "Prime > Good Condition").
 //   Big view       fills the screen with large pictures (Esc goes back to the small panel).
 //   Check every … sec   how often to check (10 by default). This browser remembers what you type.
+//   Clearance finder    opens the Clearance finder page (SETTINGS.finderUrl) in its own tab. While it's
+//                  open, this tab runs its Sync button (no bookmark needed) and sends it every listing
+//                  the watcher sees, so the page can add new ones and drop sold ones. The page still
+//                  works on its own; it just syncs the old way.
 
 (function () {
   'use strict';
@@ -156,6 +160,11 @@
       maxPrice: null,       // e.g. 60000 to never auto-add anything above ₹60,000
     },
     // A rule can opt out with autoCart: false (it will still alert you).
+    // The Clearance finder page (index.html on your GitHub Pages site). The panel's "Clearance finder"
+    // button opens it. While it's open, this tab runs its syncs and sends it new listings as they arrive.
+    // '' hides the button. The page still works on its own, without this script.
+    finderUrl: 'https://shubham1210.github.io/auction-sale/',
+    finderOrigins: [],      // other addresses the page is opened from, e.g. ['http://localhost:8000']
   };
 
   // ===================================================================
@@ -333,9 +342,29 @@
     });
   }
 
+  // ---------- what the Clearance finder page gets ----------
+  // Listings in stock, in bfa-sync.js's row shape ({ id, t: title, s: price, r: MRP, u: link, img, pub }),
+  // and the links of listings seen sold out. `at` is when the watcher last saw the listing change (arrive,
+  // change price or sell out), so the page can ignore what its own list is newer than. `pub` is the day
+  // the watcher first saw it; the page replaces it with the shop's publish date when it can.
+  function finderSnapshot(feed, matches) {
+    const rows = [], gone = [], seen = new Set();
+    for (const x of [...feed, ...matches]) {
+      if (seen.has(x.id) || !/^https:\/\//i.test(x.link || '')) continue;
+      seen.add(x.id);
+      const first = x.t || x.found || 0, at = Math.max(x.at || 0, first);
+      if (!x.inStock) { gone.push({ u: x.link, at }); continue; }
+      rows.push({
+        id: x.id, t: x.name, s: x.price, r: Math.max(x.mrp || 0, x.price), u: x.link, img: x.big || x.img || '',
+        pub: first ? new Date(first).toISOString().slice(0, 10) : '', at,
+      });
+    }
+    return { rows, gone };
+  }
+
   // Node test hook: `node -e "const w=require('./flash-sale-capture.js')"`
   if (typeof window === 'undefined') {
-    module.exports = { parseSpecs, evaluate, feedArrivals, conditionOf, WATCHLIST, SETTINGS, MATCHERS, windowAt, nextWindowStart };
+    module.exports = { parseSpecs, evaluate, feedArrivals, conditionOf, finderSnapshot, WATCHLIST, SETTINGS, MATCHERS, windowAt, nextWindowStart };
     return;
   }
 
@@ -499,7 +528,10 @@
     const known = new Map(view.feed.map((f) => [f.id, f]));
     for (const p of pool.values()) {
       const f = known.get(p.id);
-      if (f) Object.assign(f, slim(p), matchOf.has(p.id) ? { match: matchOf.get(p.id) } : {});
+      if (!f) continue;
+      const before = `${f.price}|${f.inStock}`;
+      Object.assign(f, slim(p), matchOf.has(p.id) ? { match: matchOf.get(p.id) } : {});
+      if (`${f.price}|${f.inStock}` !== before) f.at = now;     // last price or stock change (see finderSnapshot)
     }
     const baseline = !view.feed.length;      // first check ever: what's listed now, not arrivals
     const arrivals = feedArrivals(latest, known);
@@ -593,6 +625,7 @@
       view.matches = [...byId.values()].sort((a, b) => (b.found || 0) - (a.found || 0) || b.id - a.id);
       const feed = updateFeed(latest, pool, new Map(found.map((m) => [m.p.id, m.rule.label])), now);
       saveView();
+      sendLive();
       status = { last: new Date(), errors, requests, full, ...feed, standby: false, blocked: false, offline: false };
       state.lastCheck = now; save();
       if (fresh.length) {
@@ -901,6 +934,76 @@
     } catch (e) { console.warn('[BFA watcher] desktop alert failed:', e); }
   }
 
+  // ---------- Clearance finder link ----------
+  // The Clearance finder page (index.html) is on another site, so the browser won't let it read the shop's
+  // API. This tab can. When the page is open in a tab this one opened (the panel's "Clearance finder"
+  // button), or this tab was opened by the page (its Sync panel's "Open the shop tab"), they talk over
+  // postMessage:
+  //   page -> here  hello                  here -> page  hello, then live
+  //   page -> here  fetch { id, url }      here -> page  fetched { id, status, headers, body }
+  //                                        here -> page  live { rows, gone } whenever matches or the feed change
+  // Only the shop's public product lists can be fetched this way, and without cookies, so the page can
+  // read what anyone can and nothing more. Neither side needs the other: with no page open nothing is
+  // sent, and the page without this tab syncs the way it always has.
+  const FINDER_ORIGINS = (() => {
+    const set = new Set();
+    for (const u of [SETTINGS.finderUrl, ...(SETTINGS.finderOrigins || [])]) { try { if (u) set.add(new URL(u).origin); } catch {} }
+    return [...set];
+  })();
+  const PROXY_PATH = /^\/wp-json\/(wc\/store\/v1\/products|wp\/v2\/product)\/?$/;
+  const finders = new Map();        // window of a connected finder page -> its origin
+  let finderWin = null, finderSent = null;
+
+  const tell = (w, origin, msg) => {
+    try { w.postMessage({ source: 'bfa-watcher', v: 1, ...msg }, origin); return true; } catch { return false; }
+  };
+  const finderOpen = () => [finderWin, ...finders.keys()].find((w) => w && !w.closed) || null;
+
+  // Send what the watcher has seen: to one page that just said hello, or to every page when it changed.
+  function sendLive(only) {
+    const targets = only ? [only] : [...finders];
+    if (!targets.length || (!only && finderSent === viewJson)) return;
+    if (!only) finderSent = viewJson;
+    const snap = finderSnapshot(view.feed, view.matches);
+    for (const [w, origin] of targets) if (w.closed || !tell(w, origin, { type: 'live', ...snap })) finders.delete(w);
+  }
+
+  async function proxyFetch(w, origin, d) {
+    const reply = (m) => tell(w, origin, { type: 'fetched', id: d.id, ...m });
+    let url = null;
+    try { url = new URL(String(d.url || ''), location.origin); } catch {}
+    if (!url || !/^(www\.)?buyfromauction\.in$/i.test(url.hostname) || !PROXY_PATH.test(url.pathname)) {
+      reply({ status: 0, error: "only the shop's product lists can be read through the watcher" });
+      return;
+    }
+    try {
+      const res = await fetchT(new URL(url.pathname + url.search, location.origin), FETCH_OPTS);
+      const headers = {};
+      for (const k of ['content-type', 'x-wp-total', 'x-wp-totalpages']) { const v = res.headers.get(k); if (v != null) headers[k] = v; }
+      reply({ status: res.status, headers, body: await res.text() });
+    } catch (e) {
+      reply({ status: 0, error: e.name === 'AbortError' ? 'the shop took too long to answer' : String(e.message || e) });
+    }
+  }
+
+  addEventListener('message', (e) => {
+    const d = e.data;
+    if (stopped || !d || d.source !== 'bfa-finder' || !e.source || !FINDER_ORIGINS.includes(e.origin)) return;
+    finders.set(e.source, e.origin);
+    if (d.type === 'hello') {
+      tell(e.source, e.origin, { type: 'hello', reply: true });
+      sendLive([e.source, e.origin]);
+    } else if (d.type === 'fetch') proxyFetch(e.source, e.origin, d);
+  });
+
+  function openFinder() {
+    if (!SETTINGS.finderUrl) return;
+    const open = finderOpen();
+    if (open) { try { open.focus(); } catch {} return; }
+    finderWin = window.open(SETTINGS.finderUrl, 'bfa-finder');
+    if (!finderWin) { setNote('Your browser blocked the Clearance finder tab. Allow pop-ups for buyfromauction.in and try again.', 5); render(); }
+  }
+
   // ===================================================================
   // 4. On-page panel (in a shadow root, so the shop's styles can't reach it)
   // ===================================================================
@@ -1052,6 +1155,8 @@
             title="Seconds between checks (${MIN_INTERVAL_SEC} at the fastest). Empty it for the default, ${DEFAULT_INTERVAL_SEC}."> sec</label>
           <button class="btn" data-a="scan" type="button">Check now</button>
           <a class="btn" href="/checkout/" target="_blank" rel="noopener">Checkout</a>
+          ${SETTINGS.finderUrl ? `<button class="btn" data-a="finder" type="button"
+            title="Opens the Clearance finder page. While it's open, this tab runs its syncs and sends it new listings.">Clearance finder</button>` : ''}
         </div>
       </section>
       <div class="alerts"><span class="msg"></span><button class="btn sm" data-a="alerts" type="button"></button></div>
@@ -1119,7 +1224,7 @@
       tabs: [...root.querySelectorAll('.tab')], matches: $('[data-list="matches"]'), feed: $('[data-list="feed"]'),
       jump: $('.jump'), bigBtn: $('[data-a="big"]'), minBtn: $('[data-a="min"]'),
       tools: $('.tools'), q: $('.tools .q'), sort: $('.tools .sort'), stock: $('.instock input'), shown: $('.shown'),
-      cond: $('.tools .cond'),
+      cond: $('.tools .cond'), finder: $('[data-a="finder"]'),
     };
     matchesHtml = null; condOptions = null;
     if (!Object.hasOwn(SORTS, prefs.feedSort)) prefs.feedSort = 'new';
@@ -1154,6 +1259,7 @@
       case 'big': setBig(!prefs.big); break;
       case 'alerts': alertsAction(el.dataset.kind); break;
       case 'top': ui.feed.scrollTo({ top: 0, behavior: 'smooth' }); break;     // reaching the top clears the pill
+      case 'finder': openFinder(); break;
       case 'buy': { const item = findItem(el.dataset.id); if (item) buyNow(item); break; }
     }
   }
@@ -1243,6 +1349,7 @@
       sub = `${running ? 'Checking now…' : `Next check ${next}`}${status.last ? ` · ${lastCheckTxt()}` : ''}`;
     }
     ui.dot.className = `dot ${tone}${running ? ' busy' : ''}`;
+    if (ui.finder) setText(ui.finder, finderOpen() ? 'Clearance finder ✓' : 'Clearance finder');
     setText(ui.state, title);
     setText(ui.sub, sub);
     ui.sub.title = status.last ? `Last check at ${clock(status.last, true)}` : '';
@@ -1522,6 +1629,8 @@
     /** Empty the "New listings" screen; the next check starts it again from what's listed then. */
     clearFeed() { view.feed = []; saveView(); render(); },
     scanNow: () => tick({ full: true }),
+    /** Open the Clearance finder page (SETTINGS.finderUrl), or bring it forward if it's open. */
+    finder: openFinder,
     /** Read or change the seconds between checks, e.g. BFA.interval(15). */
     interval(sec) { if (sec !== undefined) setIntervalSec(sec); return SETTINGS.intervalSec; },
     testAlert,
@@ -1620,7 +1729,7 @@
   addEventListener('storage', (e) => {
     if (stopped || !e.newValue) return;
     try {
-      if (e.key === VIEW) { view = { matches: [], feed: [], ...JSON.parse(e.newValue) }; viewJson = e.newValue; }
+      if (e.key === VIEW) { view = { matches: [], feed: [], ...JSON.parse(e.newValue) }; viewJson = e.newValue; sendLive(); }
       else if (e.key === STORE) Object.assign(state.carted, JSON.parse(e.newValue).carted);
       else return;
     } catch { return; }
@@ -1653,6 +1762,9 @@
   if (onCartPage && readCartPage(document)) { try { stripAddToCart(window); } catch {} }
 
   try { window.BFA.start(); } catch (e) { console.error('[BFA watcher] failed to start:', e); return; }
+  // Opened by the Clearance finder's "Open the shop tab"? Say hello, so it syncs through this tab and
+  // no bookmark is needed. (A message for an address the opener isn't on is simply dropped.)
+  if (window.opener) for (const o of FINDER_ORIGINS) tell(window.opener, o, { type: 'hello' });
   setInterval(() => { if (ui) { renderStatus(); renderAlerts(); } }, 1000);     // countdown and alert status
   console.log('%c[BFA watcher] running. Try BFA.matches(), BFA.feed(), BFA.interval(15), BFA.testAlert(), BFA.stop()', 'color:#1E2A44;font-weight:bold');
 })();
