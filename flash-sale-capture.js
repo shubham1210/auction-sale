@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BuyFromAuction Deal Watcher
 // @namespace    bfa-deal-watcher
-// @version      2.7.0
+// @version      2.8.0
 // @description  Checks BuyFromAuction's newest listings every 10 seconds (you can change it) from noon to 7 PM, shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click. A Browse store tab shows the Clearance finder page, synced straight from the shop.
 // @match        https://buyfromauction.in/*
 // @match        https://www.buyfromauction.in/*
@@ -149,9 +149,10 @@
     activeHours: [
       { from: '12:00', to: '19:00' },
     ],
-    latestPages: 2,         // most pages of newest listings read per check (page 2 only if page 1 is all new)
+    latestMax: 200,         // most newest listings read in one check when they're all new (page after page)
     fullScanEveryMin: 10,   // category + search requests for every rule run this often (and on "Check now")
-    perPage: 100,
+    perPage: 20,            // listings asked for per request (20, 40 or 100; change it in the panel's "Read … per request").
+                            // Smaller answers come back faster when the shop is busy; bursts are read page after page.
     feedSize: 500,          // the "New listings" screen keeps this many of the latest arrivals
     inStockOnly: true,      // only alert on items you can actually buy
     sound: true,
@@ -159,7 +160,7 @@
     desktopNotify: true,
     requestGapMs: 1500,     // pause between API calls so the site's firewall doesn't see a burst
     maxBackoffMin: 30,      // if the site refuses everything, wait up to this long between retries
-    requestTimeoutSec: 20,  // give up on a request that hasn't answered in this long
+    requestTimeoutSec: 30,  // give up on a request that hasn't answered in this long
     reloadEveryHours: 4,    // Tampermonkey only: reload the idle watcher tab this often to refresh login and the site's checks
     autoCart: {
       enabled: true,        // put new matches straight into your cart, so "Buy now" goes straight to checkout
@@ -457,6 +458,9 @@
   if (state.ver !== VERSION) { state.level = 0; delete state.botParams; state.ver = VERSION; save(); }
   if ('tuning' in state) { delete state.tuning; save(); }       // settings of the old "Pace" panel
   if (state.intervalSec >= MIN_INTERVAL_SEC && state.intervalSec <= 3600) SETTINGS.intervalSec = state.intervalSec;
+  const PAGE_SIZES = [20, 40, 100];
+  const DEFAULT_PAGE_SIZE = PAGE_SIZES.includes(SETTINGS.perPage) ? SETTINGS.perPage : 20;
+  const pageSize = () => (PAGE_SIZES.includes(state.perPage) ? state.perPage : DEFAULT_PAGE_SIZE);
 
   let view = load(VIEW, { matches: [], feed: [] });
   let viewJson = '';
@@ -501,6 +505,7 @@
   let lastSeenIds = new Set();     // listings read from the newest-listings feed in the last check
   let lastFull = 0;                // time of the last full check
   let byIdOffUntil = 0;            // the shop refused a by-ID request: don't ask that way until then
+  let byIdTurn = 0;                // where the next full check starts when there are more to ask for than it asks
   const intervalMs = () => SETTINGS.intervalSec * 1000;
 
   // One tab checks, the others stand by. The checking tab refreshes the lock with every request, so
@@ -526,11 +531,12 @@
   // The site's firewall answers 403 to some query shapes. Try progressively plainer
   // requests (the last one mirrors the URL that worked when opened directly) and
   // remember the first style that succeeds. In-stock filtering also happens locally.
+  // Page size is the panel's "Read … per request" (pageSize); the plainer styles never ask for more than 50.
   const VARIANTS = [
-    { name: '100 per page, newest first, in-stock only', q: (p) => ({ per_page: 100, orderby: 'date', order: 'desc', ...p, stock_status: 'instock' }) },
-    { name: '100 per page, newest first', q: (p) => ({ per_page: 100, orderby: 'date', order: 'desc', ...p }) },
-    { name: '50 per page, newest first', q: (p) => ({ per_page: 50, orderby: 'date', order: 'desc', ...p }) },
-    { name: '50 per page, site default order', q: (p) => ({ per_page: 50, ...p }) },
+    { name: 'newest first, in-stock only', q: (p) => ({ per_page: pageSize(), orderby: 'date', order: 'desc', ...p, stock_status: 'instock' }) },
+    { name: 'newest first', q: (p) => ({ per_page: pageSize(), orderby: 'date', order: 'desc', ...p }) },
+    { name: 'up to 50 per page, newest first', q: (p) => ({ per_page: Math.min(pageSize(), 50), orderby: 'date', order: 'desc', ...p }) },
+    { name: 'up to 50 per page, site default order', q: (p) => ({ per_page: Math.min(pageSize(), 50), ...p }) },
   ];
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let lastReq = 0;
@@ -556,24 +562,27 @@
     touchLock();
     const url = new URL(API, location.origin);
     for (const [k, v] of Object.entries({ ...params, _fields: FIELDS })) if (v != null) url.searchParams.set(k, v);
+    const t0 = Date.now();
     const res = await fetchT(url, FETCH_OPTS);
-    return { res, url, via: res.ok ? 'ok' : 'refused' };
+    return { res, url, t0, via: res.ok ? 'ok' : 'refused' };
   }
 
   async function fetchProducts(params) {
     const key = JSON.stringify(params);
     if (skipUntil[key] > Date.now()) return { items: [], perPage: 0, skipped: true };
-    let lastStatus;
+    let lastStatus, lastQ = '';
     for (let i = Math.min(state.level || 0, VARIANTS.length - 1); i < VARIANTS.length; i++) {
       const q = VARIANTS[i].q(params);
-      const { res } = await get(q);
+      if (JSON.stringify(q) === lastQ) continue;      // with small pages two styles ask the same thing
+      lastQ = JSON.stringify(q);
+      const { res, t0 } = await get(q);
       if (res.ok) {
         if ((state.level || 0) !== i) {
           state.level = i; save();
           console.info(`[BFA watcher] switched to request style: ${VARIANTS[i].name}`);
         }
         const data = await res.json();
-        return { items: Array.isArray(data) ? data : [], perPage: q.per_page, list: Array.isArray(data) };
+        return { items: Array.isArray(data) ? data : [], perPage: q.per_page, list: Array.isArray(data), ms: Date.now() - t0 };
       }
       lastStatus = res.status;
       if (res.status !== 403 && res.status !== 400) break;
@@ -656,7 +665,7 @@
     const rs = rules();          // the same watches for the whole check, even if one is added meanwhile
     render();
     const pool = new Map();
-    let errors = 0, ok = 0, requests = 0, netErrors = 0;
+    let errors = 0, ok = 0, requests = 0, netErrors = 0, timeouts = 0, answerMs = null;
     const grab = async (params, { skipOnFail = false } = {}) => {
       try {
         const r = await fetchProducts(params);
@@ -666,7 +675,8 @@
       } catch (e) {
         errors++; requests++;
         if (!e.status) netErrors++;            // no answer at all (offline, timeout) rather than a refusal
-        console.warn('[BFA watcher]', e.message);
+        if (e.name === 'AbortError') timeouts++;
+        console.warn('[BFA watcher]', e.name === 'AbortError' ? `no answer within ${SETTINGS.requestTimeoutSec} s for ${JSON.stringify(params)}` : e.message);
         // A search/category query the site refuses: stop asking for 30 min. The latest-listings
         // feed is still checked against every rule, so nothing is missed, just found via the feed.
         if (skipOnFail && ok > 0) skipUntil[JSON.stringify(params)] = Date.now() + 30 * 60000;
@@ -674,19 +684,19 @@
       }
     };
     try {
-      const pages = Math.max(SETTINGS.latestPages, 1);
       // Read the next page only if every listing on this one is new since the last check (compared
-      // by listing, not by ID number — the shop's IDs don't always follow publish order). After a
-      // reload, the saved feed says what was already seen.
+      // by listing, not by ID number — the shop's IDs don't always follow publish order), up to
+      // latestMax listings. After a reload, the saved feed says what was already seen.
       const prevSeen = lastSeenIds.size ? lastSeenIds : new Set(view.feed.map((f) => f.id));
       const seenNow = new Set(), latest = [];
-      for (let page = 1; page <= pages * 2; page++) {    // ×2 covers the 50-per-page fallback
+      for (let page = 1; page <= 50; page++) {
         const r = await grab({ page });
+        if (page === 1 && r) answerMs = r.ms;
         if (!r || !r.items.length) break;
         latest.push(...r.items);
         const fresh = r.items.filter((p) => !prevSeen.has(p.id)).length;
         r.items.forEach((p) => seenNow.add(p.id));
-        if (r.items.length < r.perPage || pool.size >= pages * SETTINGS.perPage) break;
+        if (r.items.length < r.perPage || latest.length >= SETTINGS.latestMax) break;
         if (prevSeen.size && fresh < r.items.length) break;  // reached listings already checked
         if (prevSeen.size) console.info(`[BFA watcher] all ${fresh} listings on page ${page} are new since the last check; reading page ${page + 1}`);
       }
@@ -696,7 +706,7 @@
         // reports it's back online). Refusals (403) back off further each time.
         const offline = errors > 0 && netErrors === errors;
         blockedStreak = offline ? 1 : blockedStreak + 1;
-        status = { ...status, last: new Date(), errors, blocked: !offline, offline, standby: false };
+        status = { ...status, last: new Date(), errors, blocked: !offline, offline, slow: offline && timeouts === errors, standby: false };
         return;
       }
       blockedStreak = 0;
@@ -715,10 +725,15 @@
         // Matches lists the same listings as New listings, with their stock as it is now.
         const want = view.feed.filter((f) => f.inStock && !pool.has(f.id) && firstHit(asProduct(f)));
         want.forEach((f) => old.add(f.id));
-        const asked = new Set();
-        for (let i = 0; i < Math.min(want.length, 100) && Date.now() >= byIdOffUntil; i += 50) {
-          const ids = want.slice(i, i + 50).map((f) => f.id);
-          const r = await grab({ include: ids.join(',') });
+        // At most two requests of up to one page each; when there are more, the next full check carries on
+        // from where this one stopped. per_page is the number of IDs, so a short answer means sold.
+        const asked = new Set(), each = Math.min(pageSize(), 50), n = Math.min(want.length, 2 * each);
+        const start = want.length > n ? byIdTurn % want.length : 0;
+        const pick = Array.from({ length: n }, (_, i) => want[(start + i) % want.length]);
+        byIdTurn = start + n;
+        for (let i = 0; i < pick.length && Date.now() >= byIdOffUntil; i += each) {
+          const ids = pick.slice(i, i + each).map((f) => f.id);
+          const r = await grab({ include: ids.join(','), per_page: ids.length });
           // Listings other than the ones asked for: the shop ignored the IDs, so the answer says nothing about them.
           if (r?.list && r.items.every((p) => ids.includes(p.id))) ids.forEach((id) => asked.add(id));
           else if (!r) byIdOffUntil = Date.now() + 30 * 60000;      // refused: list them as New listings has them
@@ -756,7 +771,7 @@
       tagFeed();
       saveView();
       sendLive();
-      status = { last: new Date(), errors, requests, full, ...feed, standby: false, blocked: false, offline: false };
+      status = { last: new Date(), errors, refused: errors - netErrors, timeouts, requests, full, ms: answerMs, ...feed, standby: false, blocked: false, offline: false };
       state.lastCheck = now; save();
       if (loud.length) {
         alertUser(loud);                        // alert first: adding to the cart can take a while
@@ -1240,10 +1255,12 @@
   .state{font-size:17px;font-weight:700;line-height:1.3}
   .sub{margin-top:3px;font-size:14px;color:var(--muted)}
   .controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
-  .every{display:inline-flex;align-items:center;gap:6px;margin-right:auto;font-size:14px}
-  .every input{width:66px;font:inherit;font-size:15px;font-weight:700;text-align:center;color:var(--ink);background:var(--paper);
+  .pace{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-right:auto}
+  .every{display:inline-flex;align-items:center;gap:6px;font-size:14px;white-space:nowrap}
+  .every input,.every select{width:66px;font:inherit;font-size:15px;font-weight:700;text-align:center;color:var(--ink);background:var(--paper);
     border:1px solid var(--line);border-radius:7px;padding:4px 6px}
-  .every input.ok{border-color:var(--good);box-shadow:0 0 0 3px rgba(27,110,63,.2)}
+  .every select{width:auto;padding:4px 4px 4px 8px;cursor:pointer}
+  .every input.ok,.every select.ok{border-color:var(--good);box-shadow:0 0 0 3px rgba(27,110,63,.2)}
   .btn{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:14px;font-weight:600;line-height:1.2;white-space:nowrap;
     color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer;text-decoration:none}
   .btn:hover{border-color:var(--muted)}
@@ -1381,8 +1398,11 @@
         <div class="state"></div>
         <div class="sub"></div>
         <div class="controls">
-          <label class="every">Check every <input type="number" min="${MIN_INTERVAL_SEC}" max="3600" step="1" inputmode="numeric"
-            title="Seconds between checks (${MIN_INTERVAL_SEC} at the fastest). Empty it for the default, ${DEFAULT_INTERVAL_SEC}."> sec</label>
+          <div class="pace">
+            <label class="every">Check every <input type="number" min="${MIN_INTERVAL_SEC}" max="3600" step="1" inputmode="numeric"
+              title="Seconds between checks (${MIN_INTERVAL_SEC} at the fastest). Empty it for the default, ${DEFAULT_INTERVAL_SEC}."> sec</label>
+            <label class="every">Read <select title="Listings asked for per request. Fewer come back faster when the shop is busy; a burst of new listings is read page after page.">${PAGE_SIZES.map((n) => `<option value="${n}">${n}</option>`).join('')}</select> per request</label>
+          </div>
           <button class="btn" data-a="scan" type="button">Check now</button>
           <a class="btn" href="/checkout/" target="_blank" rel="noopener">Checkout</a>
         </div>
@@ -1468,7 +1488,7 @@
     root.innerHTML = `<style>${css}</style>${PANEL_HTML}`;
     const $ = (s) => root.querySelector(s);
     ui = {
-      panel: $('.panel'), dot: $('.dot'), sum: $('.sum'), state: $('.state'), sub: $('.sub'), sec: $('.every input'),
+      panel: $('.panel'), dot: $('.dot'), sum: $('.sum'), state: $('.state'), sub: $('.sub'), sec: $('.every input'), per: $('.every select'),
       alerts: $('.alerts'), alertsMsg: $('.alerts .msg'), alertsBtn: $('.alerts .btn'), note: $('.note'),
       tabs: [...root.querySelectorAll('.tab')], matches: $('[data-list="matches"]'), feed: $('[data-list="feed"]'),
       jump: $('.jump'), bigBtn: $('[data-a="big"]'), minBtn: $('[data-a="min"]'),
@@ -1490,6 +1510,8 @@
     root.addEventListener('click', onPanelClick);
     ui.sec.addEventListener('change', () => setIntervalSec(ui.sec.value));
     ui.sec.addEventListener('keydown', (e) => { if (e.key === 'Enter') ui.sec.blur(); });
+    ui.per.value = String(pageSize());
+    ui.per.addEventListener('change', () => setPageSize(ui.per.value));
     let typing = 0, typingCond = 0, raf = 0;
     ui.q.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { feedQuery = ui.q.value; feedFromTop(); }, 150); });
     ui.condq.addEventListener('input', () => {
@@ -1596,6 +1618,22 @@
     render();
   }
 
+  // The "Read … per request" box: applies from the next request.
+  let perFlash = null;
+  function setPageSize(raw) {
+    const n = Number(raw);
+    if (!PAGE_SIZES.includes(n)) return;
+    if (n === DEFAULT_PAGE_SIZE) delete state.perPage; else state.perPage = n;
+    save();
+    if (ui) {
+      ui.per.value = String(n);
+      ui.per.classList.add('ok');
+      clearTimeout(perFlash);
+      perFlash = setTimeout(() => ui?.per.classList.remove('ok'), 1500);
+    }
+    render();
+  }
+
   function applyLayout() {
     if (!ui) return;
     ui.panel.classList.toggle('min', minimized);
@@ -1656,6 +1694,9 @@
     } else if (!win && !running) {
       tone = 'idle'; title = `Asleep until ${new Date(nextAt || nextWindowStart()).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
       sub = `Watch hours are ${hoursSummary()}. "Check now" still works.`;
+    } else if (status.offline && status.slow && !running) {
+      tone = 'warn'; title = 'The shop is slow to answer';
+      sub = `No answer within ${SETTINGS.requestTimeoutSec} s. Trying again ${next}.${pageSize() > 20 ? ' Reading 20 per request may help.' : ''}`;
     } else if (status.offline && !running) {
       tone = 'warn'; title = 'No connection to the shop';
       sub = `Trying again ${next}, or as soon as the connection is back.`;
@@ -1678,7 +1719,9 @@
     const s = status;
     const what = s.baseline ? `loaded the ${s.baseline} newest listings`
       : `last check found ${s.added ? plural(s.added, 'new listing') : 'no new listings'}`;
-    return `${what}${s.errors ? `, ${plural(s.errors, 'request')} refused` : ''}`;
+    const secs = (ms) => `${(ms / 1000).toFixed(ms < 9950 ? 1 : 0)} s`;
+    return `${what}${s.refused ? `, ${plural(s.refused, 'request')} refused` : ''}`
+      + `${s.timeouts ? `, ${plural(s.timeouts, 'request')} timed out` : ''}${s.ms != null ? ` · the shop answered in ${secs(s.ms)}` : ''}`;
   }
 
   function alertsInfo() {
@@ -1987,6 +2030,7 @@
     finder: openFinder,
     /** Read or change the seconds between checks, e.g. BFA.interval(15). */
     interval(sec) { if (sec !== undefined) setIntervalSec(sec); return SETTINGS.intervalSec; },
+    perPage(n) { if (n !== undefined) setPageSize(n); return pageSize(); },
     testAlert,
     // Test add-to-cart with any product id (it really adds it; remove it from the cart after).
     addToCart: (id) => addToCart({ id: Number(id) || id }),
