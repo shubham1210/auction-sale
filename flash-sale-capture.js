@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BuyFromAuction Deal Watcher
 // @namespace    bfa-deal-watcher
-// @version      2.6.0
+// @version      2.7.0
 // @description  Checks BuyFromAuction's newest listings every 10 seconds (you can change it) from noon to 7 PM, shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click. A Browse store tab shows the Clearance finder page, synced straight from the shop.
 // @match        https://buyfromauction.in/*
 // @match        https://www.buyfromauction.in/*
@@ -327,9 +327,11 @@
       return parts.join(', ') || 'match';
     },
     // Keywords typed in the Matches tab (see parseKeyword); rule.exclude holds the "-word" ones.
+    // Several words also match written as one: "air fryer" finds "Airfryer", "power bank" "Powerbank".
     words(p, rule) {
-      const t = textOf(p);
-      return (rule.words || []).length && rule.words.every((w) => startsWord(t, w)) ? brandOf(p) || 'match' : null;
+      const t = textOf(p), w = rule.words || [];
+      const hit = w.length && (w.every((x) => startsWord(t, x)) || (w.length > 1 && startsWord(t, w.join(''))));
+      return hit ? brandOf(p) || 'match' : null;
     },
   };
   MATCHERS.phone = MATCHERS.device;   // older rules written with type 'phone' keep working
@@ -388,6 +390,17 @@
     });
   }
 
+  // A listing kept in New listings, in the shape evaluate() reads, so the watches can be checked against
+  // listings the latest request didn't return. Items saved before 2.7 have no brand or categories.
+  const cents = (n) => String(Math.round((Number(n) || 0) * 100));
+  const asProduct = (f) => ({
+    id: f.id, name: f.name, permalink: f.link,
+    prices: { price: cents(f.price), regular_price: cents(f.mrp || f.price), currency_minor_unit: 2 },
+    attributes: f.br ? [{ taxonomy: 'pa_brand', terms: [{ name: f.br }] }] : [],
+    categories: (f.cat || []).map((slug) => ({ slug })),
+    is_in_stock: !!f.inStock, is_purchasable: !!f.inStock,
+  });
+
   // ---------- what the Clearance finder page gets ----------
   // Listings in stock, in bfa-sync.js's row shape ({ id, t: title, s: price, r: MRP, u: link, img, pub }),
   // and the links of listings seen sold out. `at` is when the watcher last saw the listing change (arrive,
@@ -412,7 +425,7 @@
   if (typeof window === 'undefined') {
     module.exports = {
       parseSpecs, evaluate, feedArrivals, conditionOf, finderSnapshot, WATCHLIST, SETTINGS, MATCHERS, windowAt, nextWindowStart,
-      parseKeyword, condTerms, condMatches, isPrivateLabel,
+      parseKeyword, condTerms, condMatches, isPrivateLabel, asProduct,
     };
     return;
   }
@@ -487,6 +500,7 @@
   const skipUntil = {};            // query key -> timestamp; queries the site keeps refusing
   let lastSeenIds = new Set();     // listings read from the newest-listings feed in the last check
   let lastFull = 0;                // time of the last full check
+  let byIdOffUntil = 0;            // the shop refused a by-ID request: don't ask that way until then
   const intervalMs = () => SETTINGS.intervalSec * 1000;
 
   // One tab checks, the others stand by. The checking tab refreshes the lock with every request, so
@@ -559,7 +573,7 @@
           console.info(`[BFA watcher] switched to request style: ${VARIANTS[i].name}`);
         }
         const data = await res.json();
-        return { items: Array.isArray(data) ? data : [], perPage: q.per_page };
+        return { items: Array.isArray(data) ? data : [], perPage: q.per_page, list: Array.isArray(data) };
       }
       lastStatus = res.status;
       if (res.status !== 403 && res.status !== 400) break;
@@ -587,43 +601,50 @@
     return (sizes.find((s) => s.w >= 480) || sizes[sizes.length - 1])?.u || im.src || '';
   }
   // The few fields the panel needs: small enough to keep in this browser and share with other tabs.
+  // Brand and category slugs let the watches be checked again later against what New listings keeps (asProduct).
   const slim = (p) => {
     const img = p.images?.[0]?.thumbnail || p.images?.[0]?.src || '', big = bigImage(p.images?.[0]), cond = conditionOf(p);
+    const br = brandOf(p), cat = (p.categories || []).map((c) => c.slug).filter(Boolean);
     return {
       id: p.id, name: decode(p.name), price: money(p, 'price'), mrp: money(p, 'regular_price'),
       img, ...(big && big !== img ? { big } : {}), ...(cond ? { cond } : {}), link: p.permalink || '',
-      ...(isPrivateLabel(p.name, brandOf(p)) ? { pl: 1 } : {}),
+      ...(br ? { br: decode(br) } : {}), ...(cat.length ? { cat } : {}),
+      ...(isPrivateLabel(p.name, br) ? { pl: 1 } : {}),
       inStock: !!(p.is_in_stock && p.is_purchasable),
     };
   };
 
   // Put this check's arrivals on top of the feed. Listings already there keep their place; their
   // price and stock are refreshed whenever a request reads them again.
-  function updateFeed(latest, pool, matchOf, now) {
+  function updateFeed(latest, pool, now) {
     const known = new Map(view.feed.map((f) => [f.id, f]));
     for (const p of pool.values()) {
       const f = known.get(p.id);
       if (!f) continue;
       const before = `${f.price}|${f.inStock}`;
-      Object.assign(f, slim(p), matchOf.has(p.id) ? { match: matchOf.get(p.id) } : {});
+      Object.assign(f, slim(p));
       if (`${f.price}|${f.inStock}` !== before) f.at = now;     // last price or stock change (see finderSnapshot)
     }
     const baseline = !view.feed.length;      // first check ever: what's listed now, not arrivals
     const arrivals = feedArrivals(latest, known);
     if (arrivals.length) {
       view.feed = [
-        ...arrivals.map((p) => ({
-          ...slim(p), t: now, ...(baseline ? { base: 1 } : {}), ...(matchOf.has(p.id) ? { match: matchOf.get(p.id) } : {}),
-        })),
+        ...arrivals.map((p) => ({ ...slim(p), t: now, ...(baseline ? { base: 1 } : {}) })),
         ...view.feed,
       ].slice(0, SETTINGS.feedSize);
     }
     return { added: baseline ? 0 : arrivals.length, baseline: baseline ? arrivals.length : 0 };
   }
+  // The "Match:" tag on New listings rows says what the Matches tab lists, so the two always agree.
+  function tagFeed() {
+    const hit = new Map(view.matches.map((m) => [m.id, m.rule]));
+    for (const f of view.feed) { if (hit.has(f.id)) f.match = hit.get(f.id); else delete f.match; }
+  }
 
   // Quick check (every interval): newest listings only — every new listing appears there first.
   // Full check (every fullScanEveryMin, and on "Check now"): also each rule's category/search
-  // requests, which find older in-stock items and refresh stock for everything in the panel.
+  // requests, which find older in-stock items and refresh stock for everything in the panel, and
+  // the watches are checked against everything New listings keeps, so both tabs show the same matches.
   async function tick({ full = false } = {}) {
     if (running) { if (full) pendingFull = true; return; }      // e.g. a keyword added mid-check: the next one is full
     full = full || pendingFull || !lastFull || Date.now() - lastFull >= SETTINGS.fullScanEveryMin * 60000;
@@ -679,33 +700,60 @@
         return;
       }
       blockedStreak = 0;
+      const firstHit = (p) => {
+        for (const rule of rs) { const note = evaluate(p, rule, SETTINGS); if (note) return { rule, note }; }
+        return null;
+      };
+      const soldOut = [], unread = [], old = new Set();      // old: listings asked for by ID, already in New listings
       if (full) {
         for (const rule of rs) for (const q of queriesFor(rule)) await grab(q, { skipOnFail: true });
         lastFull = Date.now();
         const searched = new Set(rs.filter((r) => r.kw && !r.ready).map((r) => r.id));
         if (searched.size) changeWatch((w) => w.kw.forEach((k) => { if (searched.has(kwRule(k)?.id)) k.ready = true; }));
+        // Listings in New listings that match a watch but that none of these requests returned (older than
+        // the newest listings, and not in the shop's answer to the watch's search): ask for them by ID, so
+        // Matches lists the same listings as New listings, with their stock as it is now.
+        const want = view.feed.filter((f) => f.inStock && !pool.has(f.id) && firstHit(asProduct(f)));
+        want.forEach((f) => old.add(f.id));
+        const asked = new Set();
+        for (let i = 0; i < Math.min(want.length, 100) && Date.now() >= byIdOffUntil; i += 50) {
+          const ids = want.slice(i, i + 50).map((f) => f.id);
+          const r = await grab({ include: ids.join(',') });
+          // Listings other than the ones asked for: the shop ignored the IDs, so the answer says nothing about them.
+          if (r?.list && r.items.every((p) => ids.includes(p.id))) ids.forEach((id) => asked.add(id));
+          else if (!r) byIdOffUntil = Date.now() + 30 * 60000;      // refused: list them as New listings has them
+        }
+        for (const f of want) if (!pool.has(f.id)) (asked.has(f.id) ? soldOut : unread).push(f);
       }
 
       const now = Date.now();
+      // Asked for by ID and not returned in stock: sold out (or taken down). New listings drops them too.
+      for (const f of soldOut) { f.inStock = false; f.at = now; }
       const found = [];
-      for (const p of pool.values()) {
-        for (const rule of rs) {
-          const note = evaluate(p, rule, SETTINGS);
-          if (note) { found.push({ p, rule, note }); break; }
-        }
-      }
+      for (const p of pool.values()) { const hit = firstHit(p); if (hit) found.push({ p, ...hit }); }
       const fresh = found.filter((m) => !state.alerted[m.p.id]);
       fresh.forEach((m) => { state.alerted[m.p.id] = now; });
       // A keyword's first search finds what is already in stock: shown under Matches, but no alert and
-      // nothing put in the cart. Listings that turn up after that are news.
-      const loud = fresh.filter((m) => !(m.rule.kw && !m.rule.ready));
+      // nothing put in the cart. Listings that turn up after that are news. Listings already in New listings
+      // (asked for by ID) aren't news either.
+      const loud = fresh.filter((m) => !(m.rule.kw && !m.rule.ready) && !old.has(m.p.id));
       // A full check replaces the match list. A quick one only refreshes the listings it re-read, so
       // matches from the last full check stay until the next one (sold items drop out then at the latest).
       const byId = new Map(full ? [] : view.matches.map((m) => [m.id, m]));
       for (const id of pool.keys()) byId.delete(id);
       for (const { p, rule, note } of found) byId.set(p.id, { ...slim(p), rule: rule.label, rid: rule.id, note, found: state.alerted[p.id] });
+      // Matches from New listings that couldn't be asked for by ID: listed as New listings has them, never
+      // alerted (they aren't new; their stock is as last seen).
+      for (const f of unread) {
+        const hit = firstHit(asProduct(f));
+        if (!hit || byId.has(f.id)) continue;
+        state.alerted[f.id] = state.alerted[f.id] || now;
+        const { t, base, match, at, ...item } = f;
+        byId.set(f.id, { ...item, rule: hit.rule.label, rid: hit.rule.id, note: hit.note, found: state.alerted[f.id] });
+      }
       view.matches = [...byId.values()].sort((a, b) => (b.found || 0) - (a.found || 0) || b.id - a.id);
-      const feed = updateFeed(latest, pool, new Map(found.map((m) => [m.p.id, m.rule.label])), now);
+      const feed = updateFeed(latest, pool, now);
+      tagFeed();
       saveView();
       sendLive();
       status = { last: new Date(), errors, requests, full, ...feed, standby: false, blocked: false, offline: false };
@@ -1507,7 +1555,7 @@
   function dropMatches(rule) {
     const n = view.matches.length;
     view.matches = view.matches.filter((m) => (m.rid ? m.rid !== rule.id : m.rule !== rule.label));
-    if (view.matches.length !== n) { saveView(); sendLive(); }
+    if (view.matches.length !== n) { tagFeed(); saveView(); sendLive(); }
   }
   function removeWatch(id) {
     const rule = rules().find((r) => r.id === id);
@@ -1752,7 +1800,7 @@
       return `<span class="chip${off ? ' off' : ''}"><button class="lbl" type="button" data-a="rule-pause" data-id="${esc(r.id)}" aria-pressed="${!off}"`
         + ` title="${off ? 'Paused. Click to watch for it again.' : 'Built into the script. Click to pause it.'}">${esc(r.label)}${off ? '' : num(n(r))}</button></span>`;
     }).concat(watching.kw.map(kwRule).filter(Boolean).map((r) => {
-      const what = `Listings whose name has ${r.words.map((w) => `"${w}"`).join(' and ')}${r.exclude.length ? `, unless it has ${r.exclude.map((w) => `"${w}"`).join(' or ')}` : ''}.`;
+      const what = `Listings whose name has words starting with ${r.words.map((w) => `"${w}"`).join(' and ')}${r.words.length > 1 ? ` (or "${r.words.join('')}")` : ''}${r.exclude.length ? `, unless it has ${r.exclude.map((w) => `"${w}"`).join(' or ')}` : ''}.`;
       return `<span class="chip kw"><span class="lbl" title="${esc(what)}">${esc(r.label)}${r.ready ? num(n(r)) : ' <span class="n">searching…</span>'}</span>`
         + (cartOn ? `<button class="cartb" type="button" data-a="kw-cart" data-id="${esc(r.id)}" aria-pressed="${r.autoCart}" aria-label="Auto-add to cart"`
           + ` title="${r.autoCart ? 'New matches go into your cart automatically. Click to stop.' : 'Click to put new matches into your cart automatically.'}">🛒</button>` : '')

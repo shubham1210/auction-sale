@@ -14,9 +14,10 @@ Keep a buyfromauction.in tab open for the deal watcher to run. Checks do not ove
 
 ## Watching for keywords
 
-Type what you're after in the box above the **Matches** list, for example `air fryer`, and click **Watch**. Separate several keywords with commas (`air fryer, dyson`). A listing matches when its name or brand has a word starting with each word you typed. Put `-` before a word to skip listings that have it: `iphone -case -cover`.
+Type what you're after in the box above the **Matches** list, for example `air fryer`, and click **Watch**. Separate several keywords with commas (`air fryer, dyson`). A listing matches when its name or brand has a word starting with each word you typed; several words also match written as one, so `air fryer` finds "Airfryer". A word in the middle of another doesn't count: `fryer` doesn't find "Airfryer". Put `-` before a word to skip listings that have it: `samsung -cover -case -glass`.
 
 - The watcher searches the shop for a new keyword straight away and again in every full check. It also checks every new listing against it.
+- Matches and New listings come from the same checks. Every check (every 10 seconds) reads the newest listings, and both tabs update from it. Every full check (every 10 minutes, on **Check now**, and when you add a keyword) also runs each watch's search and checks the watches against everything New listings keeps. The watcher asks the shop for the matching listings by ID, so their stock is up to date; sold ones leave both tabs. A listing tagged **Match:** in New listings is always one that Matches lists.
 - What's already in stock when you add a keyword shows under Matches without an alert. Listings that turn up after that alert you like any other match.
 - New keyword matches don't go into your cart on their own. Click 🛒 on a keyword to turn that on for it; it turns red when on.
 - Click **×** to stop watching a keyword. The watches built into the script (Rosier ghee, Phones, Tablets 13"+) can't be removed here: click one to pause it, and again to resume.
