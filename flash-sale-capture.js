@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BuyFromAuction Deal Watcher
 // @namespace    bfa-deal-watcher
-// @version      2.5.0
+// @version      2.6.0
 // @description  Checks BuyFromAuction's newest listings every 10 seconds (you can change it) from noon to 7 PM, shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click. A Browse store tab shows the Clearance finder page, synced straight from the shop.
 // @match        https://buyfromauction.in/*
 // @match        https://www.buyfromauction.in/*
@@ -21,9 +21,14 @@
 // The panel:
 //   Matches        watched products in stock. "Buy now" puts the item in your cart and opens checkout
 //                  in a new tab, so this tab keeps watching. Clicking a desktop alert does the same.
-//   New listings   every listing the watcher sees arrive, newest at the top. Earlier ones stay where
-//                  they are, so you can scroll back through the day. Search, sort (newest, price,
-//                  discount), a Condition menu and an in-stock filter sit above the list.
+//                  Type keywords above the list ("air fryer, dyson -case") to watch for them too: each
+//                  is searched for in every full check, and every new listing is checked against it.
+//                  What's already in stock when you add one shows without an alert. 🛒 on a keyword
+//                  turns auto-cart on for it (off by default). Built-in watches can be paused there.
+//   New listings   every listing the watcher sees arrive that is still in stock, newest at the top.
+//                  Earlier ones stay where they are, so you can scroll back through the day. Search,
+//                  sort (newest, price, discount), a Condition box ("good, superb"), a Photo filter
+//                  (with / without) and a Brand filter (Private label / other brands) sit above the list.
 //   Each listing and alert shows the shop's condition grade (e.g. "Prime > Good Condition").
 //   Big view       fills the screen with large pictures (Esc goes back to the small panel).
 //   Check every … sec   how often to check (10 by default). This browser remembers what you type.
@@ -39,6 +44,8 @@
   // ===================================================================
   // 1. WATCHLIST — add a product by adding one object to this array.
   // ===================================================================
+  // For simple word searches you don't need to edit this: type keywords above the Matches list in the
+  // panel. This browser keeps them. The rules below are for specs (RAM, storage, screen size) and the like.
   //
   // type 'keyword' : match on product name + brand.
   //   search   : terms sent to the site's search (one request per term, every full check)
@@ -241,6 +248,41 @@
   // Whole-word match; plural=true also accepts "covers", "cases", "chargers"…
   const hasWord = (text, w, plural = false) =>
     new RegExp(`(^|[^a-z0-9])${escRe(norm(w).trim())}${plural ? '(?:e?s)?' : ''}($|[^a-z0-9])`).test(text);
+  // A typed word matches the start of a word: "fryer" finds "Fryers", "pad" doesn't find "iPad".
+  const startsWord = (text, w) => new RegExp(`(^|[^a-z0-9])${escRe(w)}`).test(text);
+
+  // A keyword typed in the Matches tab. "dyson -case -cover": the name or brand must have a word
+  // starting with "dyson", and listings mentioning case(s) or cover(s) are skipped.
+  function parseKeyword(text) {
+    const label = decode(text).replace(/["“”]/g, '').replace(/\s+/g, ' ').trim();
+    const words = [], not = [];
+    for (const tok of norm(label).split(' ')) {
+      if (tok.startsWith('-')) { if (tok.length > 2) not.push(tok.slice(1)); }
+      else if (tok.length > 1 || /\d/.test(tok)) words.push(tok);
+    }
+    return words.length ? { label, key: [...words, ...not.map((w) => '-' + w)].join(' '), words, not } : null;
+  }
+
+  // The Condition box in New listings. "good, superb" keeps listings whose condition mentions either;
+  // "-used" drops the ones that mention it. Empty: every listing.
+  function condTerms(text) {
+    const any = [], not = [];
+    for (const raw of norm(text).split(',')) {
+      const t = raw.trim();
+      if (t.startsWith('-')) { if (t.slice(1).trim()) not.push(t.slice(1).trim()); } else if (t) any.push(t);
+    }
+    return { any, not };
+  }
+  function condMatches(cond, terms) {
+    const c = norm(cond);
+    if (terms.not.some((t) => c.includes(t))) return false;
+    return !terms.any.length || terms.any.some((t) => c.includes(t));
+  }
+
+  // The shop's unbranded goods: brand or title "Private Label", often spelt "Private Lable" (a third
+  // of the 23 October export).
+  const PRIVATE_LABEL = /(^|[^a-z])pr(?:i|ai)v(?:a|e)te?\s*la?b(?:el|le|e|l)?(?![a-z])/;
+  const isPrivateLabel = (name, brand = '') => PRIVATE_LABEL.test(norm(`${brand} ${name}`));
 
   const MATCHERS = {
     keyword(p, rule) {
@@ -283,6 +325,11 @@
       if (spec.storage) parts.push(spec.storage >= 1024 ? `${spec.storage / 1024} TB` : `${spec.storage} GB`);
       if (spec.screen) parts.push(`${spec.screen}"`);
       return parts.join(', ') || 'match';
+    },
+    // Keywords typed in the Matches tab (see parseKeyword); rule.exclude holds the "-word" ones.
+    words(p, rule) {
+      const t = textOf(p);
+      return (rule.words || []).length && rule.words.every((w) => startsWord(t, w)) ? brandOf(p) || 'match' : null;
     },
   };
   MATCHERS.phone = MATCHERS.device;   // older rules written with type 'phone' keep working
@@ -363,7 +410,10 @@
 
   // Node test hook: `node -e "const w=require('./flash-sale-capture.js')"`
   if (typeof window === 'undefined') {
-    module.exports = { parseSpecs, evaluate, feedArrivals, conditionOf, finderSnapshot, WATCHLIST, SETTINGS, MATCHERS, windowAt, nextWindowStart };
+    module.exports = {
+      parseSpecs, evaluate, feedArrivals, conditionOf, finderSnapshot, WATCHLIST, SETTINGS, MATCHERS, windowAt, nextWindowStart,
+      parseKeyword, condTerms, condMatches, isPrivateLabel,
+    };
     return;
   }
 
@@ -398,13 +448,38 @@
   let view = load(VIEW, { matches: [], feed: [] });
   let viewJson = '';
   const saveView = () => { const j = JSON.stringify(view); if (j !== viewJson && store(VIEW, j)) viewJson = j; };
-  const prefs = load(PREFS, { tab: 'matches', min: false, big: false, feedSeen: 0, feedSort: 'new', feedStock: false, feedCond: '' });
+  const prefs = load(PREFS, { tab: 'matches', min: false, big: false, feedSeen: 0, feedSort: 'new', feedCondQ: '', feedPics: '', feedBrand: '' });
   const savePrefs = () => store(PREFS, prefs);
+  // Up to 2.5, New listings had a Condition menu (one exact condition) and an "In stock" tick box. It now
+  // always shows what's in stock, and the condition is typed.
+  if ('feedCond' in prefs || 'feedStock' in prefs) {
+    if (prefs.feedCond && !prefs.feedCondQ) prefs.feedCondQ = prefs.feedCond;
+    delete prefs.feedCond; delete prefs.feedStock; savePrefs();
+  }
+
+  // Keywords typed in the Matches tab ({ q, cart, ready }), and the built-in watches paused there (ids).
+  // Kept apart from STORE so a keyword added in any tab reaches the checking tab (storage event) and isn't
+  // overwritten by its next save. `ready`: a full check has searched for it, so later finds are news.
+  const WATCH_KEY = 'bfaWatcher.watch.v1';
+  const readWatch = () => {
+    const w = load(WATCH_KEY, {});
+    return { kw: Array.isArray(w.kw) ? w.kw : [], off: Array.isArray(w.off) ? w.off : [] };
+  };
+  let watching = readWatch();
+  function changeWatch(fn) { const w = readWatch(); fn(w); store(WATCH_KEY, w); watching = w; }
+  function kwRule(k) {
+    const p = parseKeyword(k.q);
+    return p && {
+      id: 'kw:' + p.key, label: p.label, type: 'words', words: p.words, exclude: p.not, search: [p.words.join(' ')],
+      autoCart: !!k.cart, kw: true, ready: !!k.ready,
+    };
+  }
   const onCartPage = /^\/(cart|checkout)(\/|$)/.test(location.pathname);
   let minimized = !!prefs.min || onCartPage;    // on cart/checkout, start small so the order form stays visible
 
-  const rules = () => [...WATCHLIST, ...state.extraRules];
-  let timer = null, stopped = false, running = false, blockedStreak = 0, nextAt = null;
+  const builtinRules = () => [...WATCHLIST, ...state.extraRules];
+  const rules = () => [...builtinRules().filter((r) => !watching.off.includes(r.id)), ...watching.kw.map(kwRule).filter(Boolean)];
+  let timer = null, stopped = false, running = false, blockedStreak = 0, nextAt = null, pendingFull = false;
   let tickStarted = 0, lastDone = Date.now(), pausedNote = '', pausedUntil = 0, lastInput = Date.now();
   const setNote = (text, minutes = 60) => { pausedNote = text; pausedUntil = Date.now() + minutes * 60000; };
   const pageStarted = Date.now();
@@ -517,6 +592,7 @@
     return {
       id: p.id, name: decode(p.name), price: money(p, 'price'), mrp: money(p, 'regular_price'),
       img, ...(big && big !== img ? { big } : {}), ...(cond ? { cond } : {}), link: p.permalink || '',
+      ...(isPrivateLabel(p.name, brandOf(p)) ? { pl: 1 } : {}),
       inStock: !!(p.is_in_stock && p.is_purchasable),
     };
   };
@@ -549,12 +625,14 @@
   // Full check (every fullScanEveryMin, and on "Check now"): also each rule's category/search
   // requests, which find older in-stock items and refresh stock for everything in the panel.
   async function tick({ full = false } = {}) {
-    if (running) return;
-    full = full || !lastFull || Date.now() - lastFull >= SETTINGS.fullScanEveryMin * 60000;
+    if (running) { if (full) pendingFull = true; return; }      // e.g. a keyword added mid-check: the next one is full
+    full = full || pendingFull || !lastFull || Date.now() - lastFull >= SETTINGS.fullScanEveryMin * 60000;
     if (!haveLock()) { status.standby = true; render(); return; }
     status.standby = false;
     running = true;
+    pendingFull = false;
     tickStarted = Date.now();
+    const rs = rules();          // the same watches for the whole check, even if one is added meanwhile
     render();
     const pool = new Map();
     let errors = 0, ok = 0, requests = 0, netErrors = 0;
@@ -602,34 +680,39 @@
       }
       blockedStreak = 0;
       if (full) {
-        for (const rule of rules()) for (const q of queriesFor(rule)) await grab(q, { skipOnFail: true });
+        for (const rule of rs) for (const q of queriesFor(rule)) await grab(q, { skipOnFail: true });
         lastFull = Date.now();
+        const searched = new Set(rs.filter((r) => r.kw && !r.ready).map((r) => r.id));
+        if (searched.size) changeWatch((w) => w.kw.forEach((k) => { if (searched.has(kwRule(k)?.id)) k.ready = true; }));
       }
 
       const now = Date.now();
       const found = [];
       for (const p of pool.values()) {
-        for (const rule of rules()) {
+        for (const rule of rs) {
           const note = evaluate(p, rule, SETTINGS);
           if (note) { found.push({ p, rule, note }); break; }
         }
       }
       const fresh = found.filter((m) => !state.alerted[m.p.id]);
       fresh.forEach((m) => { state.alerted[m.p.id] = now; });
+      // A keyword's first search finds what is already in stock: shown under Matches, but no alert and
+      // nothing put in the cart. Listings that turn up after that are news.
+      const loud = fresh.filter((m) => !(m.rule.kw && !m.rule.ready));
       // A full check replaces the match list. A quick one only refreshes the listings it re-read, so
       // matches from the last full check stay until the next one (sold items drop out then at the latest).
       const byId = new Map(full ? [] : view.matches.map((m) => [m.id, m]));
       for (const id of pool.keys()) byId.delete(id);
-      for (const { p, rule, note } of found) byId.set(p.id, { ...slim(p), rule: rule.label, note, found: state.alerted[p.id] });
+      for (const { p, rule, note } of found) byId.set(p.id, { ...slim(p), rule: rule.label, rid: rule.id, note, found: state.alerted[p.id] });
       view.matches = [...byId.values()].sort((a, b) => (b.found || 0) - (a.found || 0) || b.id - a.id);
       const feed = updateFeed(latest, pool, new Map(found.map((m) => [m.p.id, m.rule.label])), now);
       saveView();
       sendLive();
       status = { last: new Date(), errors, requests, full, ...feed, standby: false, blocked: false, offline: false };
       state.lastCheck = now; save();
-      if (fresh.length) {
-        alertUser(fresh);                       // alert first: adding to the cart can take a while
-        autoCart(fresh).catch((e) => console.warn('[BFA watcher] auto-cart stopped:', e));
+      if (loud.length) {
+        alertUser(loud);                        // alert first: adding to the cart can take a while
+        autoCart(loud).catch((e) => console.warn('[BFA watcher] auto-cart stopped:', e));
       }
     } finally {
       running = false;
@@ -1128,11 +1211,29 @@
   .bar{display:flex;flex-direction:column;border-bottom:1px solid var(--line)}
   .tabs{display:flex}
   .tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 14px;border-top:1px solid var(--line)}
-  .tools .q{flex:1 1 150px;min-width:0;font:inherit;font-size:14px;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+  .tools .q,.tools .condq,.addkw .kw{min-width:0;font:inherit;font-size:14px;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+  .tools .q{flex:1 1 150px}
+  .tools .condq{flex:1 1 120px}
   .tools select{font:inherit;font-size:14px;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:5px 6px}
-  .instock{display:inline-flex;align-items:center;gap:5px;font-size:13px;white-space:nowrap;cursor:pointer}
-  .tools .cond{max-width:220px}
   .tag.cond{color:var(--muted);background:transparent;box-shadow:inset 0 0 0 1px var(--line);font-weight:600}
+  .watch{display:flex;flex-direction:column;gap:8px;padding:8px 14px;border-top:1px solid var(--line)}
+  .addkw{display:flex;gap:8px;margin:0}
+  .addkw .kw{flex:1 1 auto}
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chip{display:inline-flex;align-items:center;font-size:13px;line-height:1.2;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:999px;overflow:hidden}
+  .chip>*{font:inherit;color:inherit;background:transparent;border:0;padding:4px 8px}
+  .chip>button{cursor:pointer}
+  .chip>button:hover{background:var(--line)}
+  .chip .lbl{font-weight:600;padding-left:10px}
+  .chip>.lbl:last-child{padding-right:10px}
+  .chip .n{margin-left:2px;font-size:12px;font-weight:700;color:var(--muted)}
+  .chip.kw{background:var(--paper)}
+  .chip.off .lbl{color:var(--muted);text-decoration:line-through}
+  .chip .cartb{padding:4px 5px}
+  .chip .cartb[aria-pressed="false"]{opacity:.4;filter:grayscale(1)}
+  .chip .cartb[aria-pressed="true"]{background:var(--accent)}
+  .chip .cartb[aria-pressed="true"]:hover{background:var(--accent);filter:brightness(1.1)}
+  .chip .del{padding:4px 9px 4px 3px;font-size:15px;color:var(--muted)}
   .shown{font-size:12px;color:var(--muted);white-space:nowrap}
   .panel:not(.big) .shown{display:none}
   .tab{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;font:inherit;font-size:14px;font-weight:600;color:var(--muted);
@@ -1158,6 +1259,7 @@
   .card{display:grid;grid-template-columns:72px 1fr;gap:12px;padding:14px;border-bottom:1px solid var(--line)}
   .card.new{background:linear-gradient(90deg,var(--hit),transparent 70%);box-shadow:inset 4px 0 0 var(--accent)}
   .thumb{display:block;width:72px;height:72px;object-fit:contain;border-radius:8px;background:#fff;color:transparent;box-shadow:inset 0 0 0 1px var(--line)}
+  .thumb.none{display:flex;align-items:center;justify-content:center;font-size:11px;line-height:1.2;text-align:center;color:#556074}
   .row .thumb{width:52px;height:52px}
   .info{min-width:0}
   .tags{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
@@ -1197,7 +1299,11 @@
   .panel.big .bar{flex-direction:row;align-items:stretch}
   .panel.big .tab{flex:0 0 auto;padding:12px 20px 9px}
   .panel.big .tools{flex:1;justify-content:flex-end;border-top:0;padding:8px 14px}
-  .panel.big .tools .q{flex:0 1 360px}
+  .panel.big .tools .q{flex:0 1 320px}
+  .panel.big .tools .condq{flex:0 1 220px}
+  .panel.big .watch{flex:1;flex-direction:row;flex-wrap:wrap;align-items:center;border-top:0}
+  .panel.big .addkw{flex:0 1 420px}
+  .panel.big .chips{flex:1 1 300px}
   .panel.big .list{max-height:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;padding:14px;align-content:start}
   .panel.big .list[data-list="matches"]{grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
   .panel.big .list[data-list="store"]{display:flex;padding:0;gap:0}
@@ -1241,6 +1347,14 @@
           <button class="tab" role="tab" data-tab="feed" type="button">New listings <span class="count"></span></button>
           ${SETTINGS.finderUrl ? '<button class="tab" role="tab" data-tab="store" type="button" title="The Clearance finder page: browse everything in stock">Browse store</button>' : ''}
         </div>
+        <div class="watch" hidden>
+          <form class="addkw">
+            <input class="kw" type="search" placeholder="Watch for… e.g. air fryer, dyson -case" aria-label="Keywords to watch for" autocomplete="off" enterkeyhint="done"
+              title="Words the listing's name must have. Separate keywords with commas; put - before a word to skip listings that have it.">
+            <button class="btn sm primary" type="submit">Watch</button>
+          </form>
+          <div class="chips" aria-label="What the watcher looks for"></div>
+        </div>
         <div class="tools" hidden>
           <input class="q" type="search" placeholder="Search new listings" aria-label="Search new listings" autocomplete="off">
           <select class="sort" aria-label="Sort new listings">
@@ -1249,8 +1363,19 @@
             <option value="high">Price: high to low</option>
             <option value="off">Biggest discount</option>
           </select>
-          <select class="cond" aria-label="Condition" hidden><option value="">Any condition</option></select>
-          <label class="instock"><input type="checkbox"> In stock</label>
+          <input class="condq" type="search" list="bfa-conds" placeholder="Condition: good, superb" aria-label="Condition" autocomplete="off"
+            title="Conditions to show, separated by commas, e.g. good, like new. Put - before one to hide it, e.g. -used.">
+          <datalist id="bfa-conds"></datalist>
+          <select class="pics" aria-label="Photos">
+            <option value="">Any photo</option>
+            <option value="yes">With photo</option>
+            <option value="no">No photo</option>
+          </select>
+          <select class="brand" aria-label="Brand">
+            <option value="">Any brand</option>
+            <option value="pl">Private label</option>
+            <option value="other">Other brands</option>
+          </select>
           <span class="shown"></span>
         </div>
       </div>
@@ -1282,7 +1407,7 @@
   // The small panel uses the ~300 px thumbnail; Big view the sharper picture.
   const thumb = (x, big = false) => {
     const src = (big && safeUrl(x.big)) || safeUrl(x.img);
-    return src ? `<img class="thumb" src="${esc(src)}" alt="" loading="lazy" decoding="async">` : '<div class="thumb"></div>';
+    return src ? `<img class="thumb" src="${esc(src)}" alt="" loading="lazy" decoding="async">` : '<div class="thumb none">No picture</div>';
   };
 
   let host = null, ui = null, savedFlash = null;
@@ -1299,24 +1424,35 @@
       alerts: $('.alerts'), alertsMsg: $('.alerts .msg'), alertsBtn: $('.alerts .btn'), note: $('.note'),
       tabs: [...root.querySelectorAll('.tab')], matches: $('[data-list="matches"]'), feed: $('[data-list="feed"]'),
       jump: $('.jump'), bigBtn: $('[data-a="big"]'), minBtn: $('[data-a="min"]'),
-      tools: $('.tools'), q: $('.tools .q'), sort: $('.tools .sort'), stock: $('.instock input'), shown: $('.shown'),
-      cond: $('.tools .cond'), store: $('[data-list="store"]'),
+      tools: $('.tools'), q: $('.tools .q'), sort: $('.tools .sort'), shown: $('.shown'),
+      condq: $('.tools .condq'), conds: $('#bfa-conds'), pics: $('.tools .pics'), brand: $('.tools .brand'),
+      watch: $('.watch'), addkw: $('.addkw'), kw: $('.addkw .kw'), chips: $('.chips'), store: $('[data-list="store"]'),
     };
     storeFrame = null; storeStage = '';
-    matchesHtml = null; condOptions = null;
+    matchesHtml = null; condOptions = null; chipsHtml = null;
     if (!Object.hasOwn(SORTS, prefs.feedSort)) prefs.feedSort = 'new';
+    if (!['', 'yes', 'no'].includes(prefs.feedPics)) prefs.feedPics = '';
+    if (!['', 'pl', 'other'].includes(prefs.feedBrand)) prefs.feedBrand = '';
     ui.sort.value = prefs.feedSort;
-    ui.stock.checked = !!prefs.feedStock;
     ui.q.value = feedQuery;
+    ui.condq.value = prefs.feedCondQ || '';
+    ui.pics.value = prefs.feedPics;
+    ui.brand.value = prefs.feedBrand;
     ui.sec.value = SETTINGS.intervalSec;
     root.addEventListener('click', onPanelClick);
     ui.sec.addEventListener('change', () => setIntervalSec(ui.sec.value));
     ui.sec.addEventListener('keydown', (e) => { if (e.key === 'Enter') ui.sec.blur(); });
-    let typing = 0, raf = 0;
+    let typing = 0, typingCond = 0, raf = 0;
     ui.q.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { feedQuery = ui.q.value; feedFromTop(); }, 150); });
+    ui.condq.addEventListener('input', () => {
+      clearTimeout(typingCond);
+      typingCond = setTimeout(() => { prefs.feedCondQ = ui.condq.value; savePrefs(); feedFromTop(); }, 150);
+    });
     ui.sort.addEventListener('change', () => { prefs.feedSort = ui.sort.value; savePrefs(); feedFromTop(); });
-    ui.stock.addEventListener('change', () => { prefs.feedStock = ui.stock.checked; savePrefs(); feedFromTop(); });
-    ui.cond.addEventListener('change', () => { prefs.feedCond = ui.cond.value; savePrefs(); feedFromTop(); });
+    ui.pics.addEventListener('change', () => { prefs.feedPics = ui.pics.value; savePrefs(); feedFromTop(); });
+    ui.brand.addEventListener('change', () => { prefs.feedBrand = ui.brand.value; savePrefs(); feedFromTop(); });
+    ui.addkw.addEventListener('submit', (e) => { e.preventDefault(); addKeywords(ui.kw.value); });
+    ui.kw.addEventListener('input', () => ui.kw.setCustomValidity(''));
     ui.feed.addEventListener('scroll', () => {
       if (ui.feed.scrollTop < 8) awayAt = 0; else if (!awayAt) awayAt = Date.now();
       if (!raf) raf = requestAnimationFrame(() => { raf = 0; renderJump(); });
@@ -1343,7 +1479,55 @@
       case 'finder': openFinder(); break;
       case 'store-retry': storeStage = ''; openStore(); break;
       case 'buy': { const item = findItem(el.dataset.id); if (item) buyNow(item); break; }
+      case 'kw-del': removeWatch(el.dataset.id); break;
+      case 'kw-cart': changeWatch((w) => { const k = w.kw.find((x) => kwRule(x)?.id === el.dataset.id); if (k) k.cart = !k.cart; }); render(); break;
+      case 'rule-pause': pauseRule(el.dataset.id); break;
+      case 'clear-filters': clearFeedFilters(); break;
     }
+  }
+
+  // ---------- keywords (Matches tab) ----------
+  // Adding one searches the shop for it straight away (a full check). The checking tab hears about it
+  // through the storage event, so this works from any buyfromauction.in tab.
+  function addKeywords(text) {
+    const parts = String(text).split(',').map(parseKeyword).filter(Boolean);
+    if (!parts.length) {
+      ui.kw.setCustomValidity('Type a word of at least 2 letters, e.g. air fryer.');
+      ui.kw.reportValidity();
+      return;
+    }
+    changeWatch((w) => {
+      for (const p of parts) if (!w.kw.some((k) => kwRule(k)?.id === 'kw:' + p.key)) w.kw.push({ q: p.label, cart: false, at: Date.now() });
+    });
+    ui.kw.value = '';
+    render();
+    tick({ full: true });
+  }
+  // Matches listed for a watch you removed or paused leave the list now, not at the next full check.
+  function dropMatches(rule) {
+    const n = view.matches.length;
+    view.matches = view.matches.filter((m) => (m.rid ? m.rid !== rule.id : m.rule !== rule.label));
+    if (view.matches.length !== n) { saveView(); sendLive(); }
+  }
+  function removeWatch(id) {
+    const rule = rules().find((r) => r.id === id);
+    changeWatch((w) => { w.kw = w.kw.filter((k) => kwRule(k)?.id !== id); });
+    if (rule) dropMatches(rule);
+    render();
+  }
+  // The watches built into the script (WATCHLIST) can't be removed here, only paused and resumed.
+  function pauseRule(id) {
+    const rule = builtinRules().find((r) => r.id === id);
+    if (!rule) return;
+    const pause = !watching.off.includes(id);
+    changeWatch((w) => { w.off = pause ? [...w.off.filter((x) => x !== id), id] : w.off.filter((x) => x !== id); });
+    if (pause) dropMatches(rule); else tick({ full: true });
+    render();
+  }
+  function clearFeedFilters() {
+    feedQuery = ''; prefs.feedCondQ = ''; prefs.feedPics = ''; prefs.feedBrand = ''; savePrefs();
+    ui.q.value = ''; ui.condq.value = ''; ui.pics.value = ''; ui.brand.value = '';
+    feedFromTop();
   }
   const findItem = (id) => view.matches.find((m) => String(m.id) === id) || view.feed.find((f) => String(f.id) === id);
 
@@ -1394,6 +1578,7 @@
     ui.feed.hidden = tab !== 'feed';
     if (ui.store) ui.store.hidden = tab !== 'store';
     ui.tools.hidden = tab !== 'feed';
+    ui.watch.hidden = tab !== 'matches';
     if (tab === 'feed') restoreFeedPlace();
     if (tab === 'store') openStore();
     render();
@@ -1406,6 +1591,7 @@
     renderStatus();
     renderAlerts();
     renderNote();
+    renderWatch();
     renderMatches();
     renderFeed();
     renderTabs();
@@ -1484,7 +1670,7 @@
 
   function feedUnread() {
     let n = 0;
-    for (const f of view.feed) { if (f.t <= prefs.feedSeen) break; if (!f.base) n++; }
+    for (const f of view.feed) { if (f.t <= prefs.feedSeen) break; if (!f.base && f.inStock) n++; }
     return n;
   }
   function renderTabs() {
@@ -1546,8 +1732,33 @@
     const big = isBig();
     const html = view.matches.length
       ? view.matches.map((m) => matchCard(m, big)).join('')
-      : `<div class="empty"><b>Nothing in stock matches yet.</b>Watching for:<div class="tags">${rules().map((r) => `<span class="tag">${esc(r.label)}</span>`).join('')}</div></div>`;
+      : `<div class="empty"><b>Nothing in stock matches yet.</b>${rules().length
+        ? 'Every check looks for the watches above. When one is in stock it shows here and the alert goes off.'
+        : 'Type what to look for above, e.g. air fryer, and click Watch.'}</div>`;
     if (html !== matchesHtml) { ui.matches.innerHTML = html; matchesHtml = html; }
+  }
+
+  // The watches above the Matches list: the built-in ones (click to pause) and your keywords, each with
+  // its number of matches, an auto-cart switch and a remove button.
+  let chipsHtml = null;
+  function renderWatch() {
+    const count = new Map();
+    for (const m of view.matches) { const k = m.rid || 'label:' + m.rule; count.set(k, (count.get(k) || 0) + 1); }
+    const n = (r) => (count.get(r.id) || 0) + (count.get('label:' + r.label) || 0);
+    const num = (c) => (c ? ` <span class="n">${c}</span>` : '');
+    const cartOn = !!SETTINGS.autoCart?.enabled;
+    const html = builtinRules().map((r) => {
+      const off = watching.off.includes(r.id);
+      return `<span class="chip${off ? ' off' : ''}"><button class="lbl" type="button" data-a="rule-pause" data-id="${esc(r.id)}" aria-pressed="${!off}"`
+        + ` title="${off ? 'Paused. Click to watch for it again.' : 'Built into the script. Click to pause it.'}">${esc(r.label)}${off ? '' : num(n(r))}</button></span>`;
+    }).concat(watching.kw.map(kwRule).filter(Boolean).map((r) => {
+      const what = `Listings whose name has ${r.words.map((w) => `"${w}"`).join(' and ')}${r.exclude.length ? `, unless it has ${r.exclude.map((w) => `"${w}"`).join(' or ')}` : ''}.`;
+      return `<span class="chip kw"><span class="lbl" title="${esc(what)}">${esc(r.label)}${r.ready ? num(n(r)) : ' <span class="n">searching…</span>'}</span>`
+        + (cartOn ? `<button class="cartb" type="button" data-a="kw-cart" data-id="${esc(r.id)}" aria-pressed="${r.autoCart}" aria-label="Auto-add to cart"`
+          + ` title="${r.autoCart ? 'New matches go into your cart automatically. Click to stop.' : 'Click to put new matches into your cart automatically.'}">🛒</button>` : '')
+        + `<button class="del" type="button" data-a="kw-del" data-id="${esc(r.id)}" aria-label="Stop watching ${esc(r.label)}" title="Stop watching">×</button></span>`;
+    })).join('');
+    if (html !== chipsHtml) { ui.chips.innerHTML = html; chipsHtml = html; }
   }
 
   // ---------- new-listings screen ----------
@@ -1563,10 +1774,14 @@
   let feedQuery = '', feedPlace = null, awayAt = 0, condOptions = null;
   const feedShown = () => !!ui && !minimized && prefs.tab === 'feed';
 
-  // Search looks at the name and the condition; the Condition menu narrows to one condition.
+  // Only listings in stock. Search looks at the name and the condition; the Condition box takes words
+  // like "good, superb" (see condTerms); Photo and Brand narrow further.
+  const privateLabel = (f) => !!(f.pl || isPrivateLabel(f.name));       // items saved before 2.6 have no pl flag
   function feedItems() {
-    const words = norm(feedQuery).split(' ').filter(Boolean);
-    const items = view.feed.filter((f) => (!prefs.feedStock || f.inStock) && (!prefs.feedCond || f.cond === prefs.feedCond)
+    const words = norm(feedQuery).split(' ').filter(Boolean), cond = condTerms(prefs.feedCondQ || '');
+    const items = view.feed.filter((f) => f.inStock && condMatches(f.cond || '', cond)
+      && (!prefs.feedPics || (prefs.feedPics === 'no') === !f.img)
+      && (!prefs.feedBrand || (prefs.feedBrand === 'pl') === privateLabel(f))
       && words.every((w) => norm(`${f.name} ${f.cond || ''}`).includes(w)));
     const by = SORTS[prefs.feedSort];
     return by ? items.sort((a, b) => by(a, b) || b.t - a.t) : items;
@@ -1588,19 +1803,20 @@
   const batchRow = (f, n) => `<div class="batch" data-key="b${f.t}${f.base ? 'x' : ''}">`
     + `${esc(f.base ? `Already listed at ${when(f.t)}, when watching started` : `${when(f.t, true)} · ${n} new`)}</div>`;
 
-  // The Condition menu lists the conditions seen in the feed, most common first. It is rebuilt only when
-  // a new condition turns up, so an open menu isn't disturbed by each check.
+  // Suggestions under the Condition box: each part of the conditions in stock ("Prime > Good Condition"
+  // gives "Prime" and "Good Condition"), most common first. Rebuilt only when they change, so an open
+  // suggestion list isn't disturbed by each check.
   function renderCondOptions() {
     const counts = new Map();
-    for (const f of view.feed) if (f.cond) counts.set(f.cond, (counts.get(f.cond) || 0) + 1);
-    const list = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([c]) => c);
-    if (prefs.feedCond && !counts.has(prefs.feedCond)) list.push(prefs.feedCond);    // keep the chosen one listed
-    ui.cond.hidden = !list.length;
-    const sig = list.join('\n');
+    for (const f of view.feed) {
+      if (!f.inStock || !f.cond) continue;
+      for (const part of new Set(f.cond.split(/\s*[>,]\s*/).filter(Boolean))) counts.set(part, (counts.get(part) || 0) + 1);
+    }
+    const list = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const sig = list.map(([c, k]) => `${c}:${k}`).join('\n');
     if (sig === condOptions) return;
     condOptions = sig;
-    ui.cond.innerHTML = '<option value="">Any condition</option>' + list.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
-    ui.cond.value = prefs.feedCond || '';
+    ui.conds.innerHTML = list.map(([c, k]) => `<option value="${esc(c)}" label="${k} in stock"></option>`).join('');
   }
 
   function renderFeed() {
@@ -1612,9 +1828,15 @@
         + 'The ones already here stay put, so you can scroll back through the day.</div>' });
     } else if (!items.length) {
       const q = feedQuery.trim();
-      const tips = [prefs.feedCond && 'choose Any condition', prefs.feedStock && 'untick In stock', 'try another search'].filter(Boolean);
-      nodes.push({ key: 'none', html: `<div class="empty" data-key="none"><b>Nothing here${q ? ` matches "${esc(q)}"` : ''}.</b>`
-        + `${esc(tips.join(', ').replace(/^./, (c) => c.toUpperCase()).replace(/, ([^,]*)$/, ' or $1'))}.</div>` });
+      const tips = [
+        (prefs.feedCondQ || '').trim() && 'empty the Condition box', prefs.feedPics && 'choose Any photo',
+        prefs.feedBrand && 'choose Any brand', q && 'try another search',
+      ].filter(Boolean);
+      nodes.push({ key: 'none', html: tips.length
+        ? `<div class="empty" data-key="none"><b>Nothing in stock here${q ? ` matches "${esc(q)}"` : ''}.</b>`
+          + `${esc(tips.join(', ').replace(/^./, (c) => c.toUpperCase()).replace(/, ([^,]*)$/, ' or $1'))}.`
+          + '<div class="tags"><button class="btn sm" data-a="clear-filters" type="button">Clear filters</button></div></div>'
+        : '<div class="empty" data-key="none"><b>Nothing in stock here right now.</b>The listings seen so far have sold. New ones show up here as they arrive.</div>' });
     } else {
       items.forEach((f, i) => {
         const prev = items[i - 1];
@@ -1629,7 +1851,8 @@
     const anchor = feedShown() ? getAnchor(box) : null;
     reconcile(box, nodes);
     if (anchor) restoreAnchor(box, anchor);
-    setText(ui.shown, items.length === view.feed.length ? plural(items.length, 'listing') : `${items.length} of ${plural(view.feed.length, 'listing')}`);
+    const inStock = view.feed.reduce((n, f) => n + (f.inStock ? 1 : 0), 0);
+    setText(ui.shown, items.length === inStock ? `${plural(inStock, 'listing')} in stock` : `${items.length} of ${inStock} in stock`);
   }
   // A new search, sort or filter starts at the top.
   function feedFromTop() {
@@ -1816,14 +2039,19 @@
     try {
       if (e.key === VIEW) { view = { matches: [], feed: [], ...JSON.parse(e.newValue) }; viewJson = e.newValue; sendLive(); }
       else if (e.key === STORE) Object.assign(state.carted, JSON.parse(e.newValue).carted);
-      else return;
+      else if (e.key === WATCH_KEY) {
+        // A keyword added (or a watch resumed) in another tab: the checking tab searches for it now.
+        const had = new Set(rules().map((r) => r.id));
+        watching = readWatch();
+        if (rules().some((r) => !had.has(r.id))) tick({ full: true });
+      } else return;
     } catch { return; }
     render();
   });
-  // Esc leaves Big view (a first Esc in a filled search box clears the search instead).
+  // Esc leaves Big view (a first Esc in a filled search, condition or keyword box clears it instead).
   addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || !ui || !isBig()) return;
-    if (e.composedPath().includes(ui.q) && ui.q.value) return;
+    if ([ui.q, ui.condq, ui.kw].some((box) => e.composedPath().includes(box) && box.value)) return;
     setBig(false);
   });
 
