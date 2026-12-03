@@ -2018,7 +2018,11 @@
   function addKeywords(text) {
     const parts = String(text).split(',').map(parseKeyword).filter(Boolean);
     if (!parts.length) {
-      ui.kw.setCustomValidity('Type a word of at least 2 letters, e.g. air fryer.');
+      // Only "-words": they say what to skip, not what to look for.
+      const words = norm(text).split(/[\s,]+/).filter(Boolean);
+      ui.kw.setCustomValidity(words.length && words.every((x) => x.startsWith('-'))
+        ? `${words.join(' ')} only says what to skip. Put it after a word to look for, e.g. samsung ${words[0]}. Covers, cases and protectors are already skipped.`
+        : 'Type a word of at least 2 letters, e.g. air fryer.');
       ui.kw.reportValidity();
       return;
     }
