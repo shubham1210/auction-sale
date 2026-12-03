@@ -1020,7 +1020,8 @@
       // The home page doesn't show condition or brand: keep what an earlier read knew.
       const item = slim(p), had = before.get(p.id), f = inFeed.get(p.id);
       for (const k of ['cond', 'br', 'big']) if (!item[k] && (had?.[k] || f?.[k])) item[k] = had?.[k] || f?.[k];
-      byId.set(p.id, { ...item, rule: rule.label, rid: rule.id, note, found: state.alerted[p.id] });
+      // via: which check first found it ('home' page or 'api' listings check), as New listings has it.
+      byId.set(p.id, { ...item, rule: rule.label, rid: rule.id, note, found: state.alerted[p.id], via: had?.via || f?.src || source });
     }
     // Matches from New listings that couldn't be asked for by ID: listed as New listings has them, never
     // alerted (they aren't new; their stock is as last seen).
@@ -1029,7 +1030,7 @@
       if (!hit || byId.has(f.id)) continue;
       state.alerted[f.id] = state.alerted[f.id] || now;
       const { t, base, match, at, src, pend, ...item } = f;
-      byId.set(f.id, { ...item, rule: hit.rule.label, rid: hit.rule.id, note: hit.note, found: state.alerted[f.id] });
+      byId.set(f.id, { ...item, rule: hit.rule.label, rid: hit.rule.id, note: hit.note, found: state.alerted[f.id], via: before.get(f.id)?.via || src || 'api' });
     }
     view.matches = [...byId.values()].sort((a, b) => (b.found || 0) - (a.found || 0) || b.id - a.id);
     const feed = updateFeed(latest, pool, now, { source, first, dealIds });
@@ -1054,6 +1055,8 @@
   if ('homeSec' in state && !(state.homeSec >= MIN_HOME_SEC && state.homeSec <= 3600)) { delete state.homeSec; save(); }
   let homeTimer = null, homeNextAt = null, homeRunning = false, homeStarted = false, homeProbing = false, homeLastStart = 0;
   let homeStreak = 0, homeSlowStreak = 0, homeLast = null;
+  let homeProducts = [];                 // what the last good read took from the page (BFA.homeProducts())
+  const SOURCE_NAME = { home: 'home page', api: 'listings check' };
   const homeRecent = [];                 // the last 60 reads, for BFA.home() and the status line
   // Out-of-date check (research R2): the Deals countdown says how long until the shop's midnight, worked
   // out when the page was made. A current copy keeps start + countdown steady; a saved copy is later by its age.
@@ -1144,6 +1147,12 @@
     if (o === 'ok' || o === 'noDeals') {
       const res = homeIngest(page, read.started, { stale: read.stale, test });
       read.added = res.added; read.addedDeals = res.deals; read.baseline = res.baseline;
+      const titles = Object.fromEntries(page.sections.map((x) => [x.key, x.title]));
+      homeProducts = [...page.deals, ...page.others].map((p) => ({
+        section: p._home.section === 'deals' ? 'Deals of the Day' : titles[p._home.section] || p._home.section, place: p._home.pos + 1,
+        id: p.id, name: p.name, price: money(p, 'price'), mrp: money(p, 'regular_price'), inStock: !!(p.is_in_stock && p.is_purchasable),
+        picture: p.images.length > 0, category: p.categories.map((c) => c.slug).join(', '),
+      }));
       if (o === 'noDeals' && !notedNoDeals) { notedNoDeals = true; noDealsNoteUntil = Date.now() + 10 * 60000; }
     }
     if (o !== 'ok' && o !== 'noDeals') console.warn(`[BFA watcher] home page ${o}: ${read.why}`);
@@ -2287,7 +2296,7 @@
       + cartLine(m.id)
       + `<div class="act"><button class="btn primary big" data-a="buy" data-id="${id}" type="button">${state.carted[m.id] ? 'Go to checkout' : 'Buy now'}</button>`
       + `${safeUrl(m.link) ? `<a href="${esc(m.link)}" target="_blank" rel="noopener">View listing</a>` : ''}`
-      + `${m.found ? `<span class="found">Found ${esc(when(m.found))}</span>` : ''}</div>`
+      + `${m.found ? `<span class="found">Found ${esc(when(m.found))}${m.via ? ` · ${m.via === 'home' ? 'home page' : 'listings check'}` : ''}</span>` : ''}</div>`
       + '</div></div>';
   }
 
@@ -2495,9 +2504,9 @@
     },
     unwatch(id) { state.extraRules = state.extraRules.filter((r) => r.id !== id); save(); tick({ full: true }); return rules().map((r) => r.id); },
     rules,
-    matches: () => view.matches.map((m) => ({ watch: m.rule, name: m.name, price: m.price, detail: m.note, link: m.link })),
+    matches: () => view.matches.map((m) => ({ watch: m.rule, from: SOURCE_NAME[m.via] || 'before 2.9', found: m.found ? new Date(m.found).toLocaleString() : '', name: m.name, price: m.price, detail: m.note, link: m.link })),
     // from: which check first found it (home page, listings check, or before 2.9); already listed: there when watching started.
-    feed: () => view.feed.map((f) => ({ seen: new Date(f.t).toLocaleString(), from: f.src === 'home' ? 'home page' : f.src === 'api' ? 'listings check' : 'before 2.9', alreadyListed: !!f.base, name: f.name, condition: f.cond || '', price: f.price, inStock: f.inStock, match: f.match || '', link: f.link })),
+    feed: () => view.feed.map((f) => ({ seen: new Date(f.t).toLocaleString(), from: SOURCE_NAME[f.src] || 'before 2.9', alreadyListed: !!f.base, name: f.name, condition: f.cond || '', price: f.price, inStock: f.inStock, match: f.match || '', link: f.link })),
     /** Empty the "New listings" screen; the next check starts it again from what's listed then. */
     clearFeed() { view.feed = []; apiFed = false; saveView(); render(); },
     scanNow: () => { homeNow(); return tick({ full: true }); },
@@ -2509,6 +2518,15 @@
     homeInterval(sec) { if (sec !== undefined) setHomeSec(sec); return homeIntervalMs() / 1000; },
     /** The home-page check: request style, next read, back-off, the last read and the last 60. */
     home: () => ({ style: homeStyle(), next: homeNextAt, running: homeRunning, streak: homeStreak, last: homeLast, recent: [...homeRecent] }),
+    /** Every product the last home-page read took from the page, section by section (Deals of the Day first). */
+    homeProducts() {
+      if (!homeProducts.length) { console.info('[BFA watcher] no home-page read has reached the lists yet'); return []; }
+      const by = {};
+      for (const x of homeProducts) by[x.section] = (by[x.section] || 0) + 1;
+      console.info(`[BFA watcher] last home-page read (${homeLast ? when(homeLast.started, true) : ''}): ${Object.entries(by).map(([k, n]) => `${k} ${n}`).join(', ')}`);
+      console.table(homeProducts);
+      return homeProducts.map((x) => ({ ...x }));
+    },
     /** Peak-time measurement: `rounds` reads in each request style, one at a time and at least 5 s apart.
      *  Doesn't touch the lists. Compare with BFA.probe() (the listings requests) at the same moment. */
     async probeHome({ rounds = 3 } = {}) {
