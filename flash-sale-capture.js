@@ -645,8 +645,8 @@
 
   const state = load(STORE, { alerted: {}, carted: {}, extraRules: [] });
   const save = () => store(STORE, state);
-  const VERSION = '2.0.0';
-  if (state.ver !== VERSION) { state.level = 0; delete state.botParams; delete state.homeStyle; state.ver = VERSION; save(); }
+  const VERSION = '2.1.0';          // 2.1.0: request styles changed (in-stock filter kept longer), so start from the first again
+  if (state.ver !== VERSION) { state.level = 0; delete state.levelAt; delete state.botParams; delete state.homeStyle; state.ver = VERSION; save(); }
   if ('tuning' in state) { delete state.tuning; save(); }       // settings of the old "Pace" panel
   if (state.intervalSec >= MIN_INTERVAL_SEC && state.intervalSec <= 3600) SETTINGS.intervalSec = state.intervalSec;
   const PAGE_SIZES = [20, 40, 100];
@@ -721,10 +721,14 @@
 
   // The site's firewall answers 403 to some query shapes. Try progressively plainer
   // requests (the last one mirrors the URL that worked when opened directly) and
-  // remember the first style that succeeds. In-stock filtering also happens locally.
+  // remember the first style that succeeds; the best one is tried again every 30 minutes,
+  // so one refusal at a busy moment doesn't settle it for good. The first two ask the shop
+  // for listings in stock only (stock_status[]=instock, then the same written plainly), so
+  // sold-out ones don't come back at all; in-stock filtering also happens locally.
   // Page size is the panel's "Read … per request" (pageSize); the plainer styles never ask for more than 50.
   const VARIANTS = [
-    { name: 'newest first, in-stock only', q: (p) => ({ per_page: pageSize(), orderby: 'date', order: 'desc', ...p, stock_status: 'instock' }) },
+    { name: 'newest first, in stock only', q: (p) => ({ per_page: pageSize(), orderby: 'date', order: 'desc', ...p, 'stock_status[]': 'instock' }) },
+    { name: 'newest first, in stock only (plain form)', q: (p) => ({ per_page: pageSize(), orderby: 'date', order: 'desc', ...p, stock_status: 'instock' }) },
     { name: 'newest first', q: (p) => ({ per_page: pageSize(), orderby: 'date', order: 'desc', ...p }) },
     { name: 'up to 50 per page, newest first', q: (p) => ({ per_page: Math.min(pageSize(), 50), orderby: 'date', order: 'desc', ...p }) },
     { name: 'up to 50 per page, site default order', q: (p) => ({ per_page: Math.min(pageSize(), 50), ...p }) },
@@ -803,14 +807,16 @@
     const key = JSON.stringify(params);
     if (skipUntil[key] > Date.now()) return { items: [], perPage: 0, skipped: true };
     let lastStatus, lastQ = '';
-    for (let i = Math.min(state.level || 0, VARIANTS.length - 1); i < VARIANTS.length; i++) {
+    let from = Math.min(state.level || 0, VARIANTS.length - 1);
+    if (from > 0 && Date.now() - (state.levelAt || 0) >= 30 * 60000) { from = 0; state.levelAt = Date.now(); save(); }   // try the best style again
+    for (let i = from; i < VARIANTS.length; i++) {
       const q = VARIANTS[i].q(params);
       if (JSON.stringify(q) === lastQ) continue;      // with small pages two styles ask the same thing
       lastQ = JSON.stringify(q);
       const { res, t0 } = await get(q);
       if (res.ok) {
         if ((state.level || 0) !== i) {
-          state.level = i; save();
+          state.level = i; state.levelAt = Date.now(); save();
           console.info(`[BFA watcher] switched to request style: ${VARIANTS[i].name}`);
         }
         const data = await res.json();
