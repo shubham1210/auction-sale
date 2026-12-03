@@ -2,7 +2,7 @@
 // @name         BuyFromAuction Deal Watcher
 // @namespace    bfa-deal-watcher
 // @version      2.9.0
-// @description  Reads BuyFromAuction's home page every 5 seconds for Deals of the Day and checks its newest listings every 10 seconds (you can change both) from noon to 7 PM, shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click. A Browse store tab shows the Clearance finder page, synced straight from the shop.
+// @description  Reads BuyFromAuction's home page every 5 seconds for Deals of the Day and checks its newest listings every 10 seconds (you can change both), shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click. A Browse store tab shows the Clearance finder page, synced straight from the shop.
 // @match        https://buyfromauction.in/*
 // @match        https://www.buyfromauction.in/*
 // @match        http://buyfromauction.in/*
@@ -148,11 +148,10 @@
     // Seconds between checks. This is the default: change it in the panel ("Check every … sec"),
     // which this browser remembers. Empty that box to come back to this value.
     intervalSec: 10,
-    // When to watch, in your computer's local time (24-hour clock). Outside these hours the watcher
-    // sleeps and sends no requests ("Check now" still works). Set activeHours: [] to watch all day.
-    activeHours: [
-      { from: '12:00', to: '19:00' },
-    ],
+    // When to watch, in your computer's local time (24-hour clock). Empty: all day. To watch only part of
+    // the day, e.g. activeHours: [{ from: '12:00', to: '19:00' }]; outside those hours the watcher sleeps
+    // and sends no requests ("Check now" still works).
+    activeHours: [],
     latestMax: 200,         // most newest listings read in one check when they're all new (page after page)
     fullScanEveryMin: 10,   // category + search requests for every rule run this often (and on "Check now")
     perPage: 20,            // listings asked for per request (20, 40 or 100; change it in the panel's "Read … per request").
@@ -2497,7 +2496,8 @@
     unwatch(id) { state.extraRules = state.extraRules.filter((r) => r.id !== id); save(); tick({ full: true }); return rules().map((r) => r.id); },
     rules,
     matches: () => view.matches.map((m) => ({ watch: m.rule, name: m.name, price: m.price, detail: m.note, link: m.link })),
-    feed: () => view.feed.map((f) => ({ seen: new Date(f.t).toLocaleString(), name: f.name, condition: f.cond || '', price: f.price, inStock: f.inStock, match: f.match || '', link: f.link })),
+    // from: which check first found it (home page, listings check, or before 2.9); already listed: there when watching started.
+    feed: () => view.feed.map((f) => ({ seen: new Date(f.t).toLocaleString(), from: f.src === 'home' ? 'home page' : f.src === 'api' ? 'listings check' : 'before 2.9', alreadyListed: !!f.base, name: f.name, condition: f.cond || '', price: f.price, inStock: f.inStock, match: f.match || '', link: f.link })),
     /** Empty the "New listings" screen; the next check starts it again from what's listed then. */
     clearFeed() { view.feed = []; apiFed = false; saveView(); render(); },
     scanNow: () => { homeNow(); return tick({ full: true }); },
