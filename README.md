@@ -8,11 +8,29 @@ A shopping-style page for browsing BuyFromAuction’s in-stock listings, with fi
 |---|---|
 | `index.html` | The page. It includes the 23 October 2026 export as its starting list. |
 | `bfa-sync.js` | The sync engine. The page uses it for the Sync button, and the “BFA Sync” bookmark loads it on the shop’s tab. Keep it in the same folder as `index.html`. |
-| `flash-sale-capture.js` | The deal watcher userscript. Checks newest listings every 10 seconds (change it in the panel's **Check every … sec** box) from noon until 7 PM in your computer's local time; full category/search checks run every 10 minutes. The panel has three screens: **Matches** (watched products in stock, each with a **Buy now** button that puts it in the cart and opens checkout in a new tab; see [Watching for keywords](#watching-for-keywords)), **New listings** (every listing that arrives and is still in stock, newest on top, with a search box, sorting by newest, price or discount, and filters for condition, photos and brand) and **Browse store** (the Clearance finder page itself, see below). Every listing, match and alert shows the shop's condition grade, for example "Prime > Good Condition". **Big view** fills the screen with large pictures; Esc returns to the small panel. Alerts beep for 2 seconds and show a desktop pop-up; clicking the pop-up buys the item the same way. |
+| `flash-sale-capture.js` | The deal watcher userscript. Reads the shop's home page every 5 seconds for **Deals of the Day** (change it in the panel's **Home page every … sec** box) and checks newest listings every 10 seconds (its own **Check every … sec** box), from noon until 7 PM in your computer's local time; full category/search checks run every 10 minutes. See [Reading the home page](#reading-the-home-page). The panel has three screens: **Matches** (watched products in stock, each with a **Buy now** button that puts it in the cart and opens checkout in a new tab; see [Watching for keywords](#watching-for-keywords)), **New listings** (every listing that arrives and is still in stock, newest on top, with a search box, sorting by newest, price or discount, and filters for condition, photos and brand) and **Browse store** (the Clearance finder page itself, see below). Every listing, match and alert shows the shop's condition grade, for example "Prime > Good Condition". **Big view** fills the screen with large pictures; Esc returns to the small panel. Alerts beep for 2 seconds and show a desktop pop-up; clicking the pop-up buys the item the same way. |
 
 Keep a buyfromauction.in tab open for the deal watcher to run. Checks do not overlap, so a slow scan can take longer than the interval; blocked requests retain the existing retry backoff.
 
 Each request asks the shop for 20 listings. Change it in the panel's **Read … per request** box (20, 40 or 100). Smaller requests come back faster when the shop is busy. When more listings arrive at once than one request returns, the watcher reads the next page, and the one after, until it reaches listings it has already seen (up to 200 in one check). The status line shows how long the shop took to answer the last check. If the shop doesn't answer within 30 seconds, the panel says **The shop is slow to answer** and tries again. Update or reinstall the userscript to apply schedule changes. Click **Turn on alerts** in the panel once, then **Test alert** to check the sound and the pop-up.
+
+## Reading the home page
+
+The shop's home page carries **Deals of the Day** (its 12 newest listings) and a few category sections inside the page itself, and it often answers faster than the listings requests when the shop is busy. So the watcher reads it on its own pace, every 5 seconds by default (the **Home page every … sec** box, 5 at the fastest), next to the regular checks, which keep their own **Check every … sec** pace. Neither waits for the other.
+
+- Only the page's text is read, never shown, so none of its pictures, scripts or styles load: the same load on the shop as you pressing reload.
+- New deals go into **New listings** and, when they match a watch, into **Matches** with the usual sound, pop-up and **Buy now**. Deals of the Day come before the other sections. A listing found both ways shows once and alerts once.
+- The home page shows no condition grade or brand. A listing it found first shows without them until the next regular check reads it, and the **Condition** box doesn't hide it meanwhile.
+- The status line starts with the home page: `Home page: 2 new deals 3 s ago (answered in 1.2 s)` or `nothing new …`. When it fails it says why: **refused (HTTP 403)**, **sent a security check page**, **slow: no answer within 15 s**, **no connection**, or **copy looks about 3 min old** (the shop served a saved copy; deals from it are still shown). After a refusal the watcher waits longer each time, up to a minute, and goes back to the box's pace once the page answers normally. It never tries to get round the shop's security check. The regular checks carry on throughout.
+- Keep the shop tab on `buyfromauction.in`, not `www.buyfromauction.in`: the browser can't read the home page across the two addresses.
+
+In the console of the shop tab:
+
+- `await BFA.probeHome({ rounds: 5 })` reads the home page a few times in each of its three ways (with your login, without it on a one-off address, and without it on the plain address), at least 5 seconds apart, and shows how fast each answered and whether the copy looked current. Run `await BFA.probe()` straight after to compare with the listings requests, and put the fastest current way first in `SETTINGS.homeStyles`.
+- `await BFA.saveHome()` downloads the page as the server sends it, trimmed of your name, cart and security codes, as `home-raw-<time>.html` (the test page `tests/fixtures/home-raw.html`). Open it and check before sharing it.
+- `BFA.home()` shows the last reads; `BFA.homeInterval(8)` sets the box.
+
+The reader is checked offline with `node tests/read-home-page.test.js` (Node 18 or later, nothing to install).
 
 ## Watching for keywords
 

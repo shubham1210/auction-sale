@@ -1,0 +1,15 @@
+# Untrimmed saved pages (account name, cart, nonces): never commit them.
+tests/fixtures/_source/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+.idea/
+.vscode/
+
+# Node (the tests need no packages, but keep stray installs and logs out)
+node_modules/
+*.log
+.env*

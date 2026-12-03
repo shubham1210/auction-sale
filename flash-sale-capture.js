@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         BuyFromAuction Deal Watcher
 // @namespace    bfa-deal-watcher
-// @version      2.8.0
-// @description  Checks BuyFromAuction's newest listings every 10 seconds (you can change it) from noon to 7 PM, shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click. A Browse store tab shows the Clearance finder page, synced straight from the shop.
+// @version      2.9.0
+// @description  Reads BuyFromAuction's home page every 5 seconds for Deals of the Day and checks its newest listings every 10 seconds (you can change both) from noon to 7 PM, shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click. A Browse store tab shows the Clearance finder page, synced straight from the shop.
 // @match        https://buyfromauction.in/*
 // @match        https://www.buyfromauction.in/*
 // @match        http://buyfromauction.in/*
@@ -31,7 +31,11 @@
 //                  (with / without) and a Brand filter (Private label / other brands) sit above the list.
 //   Each listing and alert shows the shop's condition grade (e.g. "Prime > Good Condition").
 //   Big view       fills the screen with large pictures (Esc goes back to the small panel).
-//   Check every … sec   how often to check (10 by default). This browser remembers what you type.
+//   Check every … sec   how often to check the newest listings (10 by default). This browser remembers what you type.
+//   Home page every … sec   how often to read the shop's home page for Deals of the Day (5 by default, 5 at the
+//                  fastest), on its own pace beside the checks. The status line starts with how its last
+//                  read went. A listing it finds first gets its condition grade at the next check.
+//                  BFA.probeHome() in the console compares its ways of reading the page at busy times.
 //   Browse store   the Clearance finder page (SETTINGS.finderUrl, the same index.html you can open on
 //                  its own) inside the panel, in Big view. Its Sync button reads the shop directly and
 //                  the synced list is kept for next time. A banner there offers to add the new listings
@@ -161,6 +165,12 @@
     requestGapMs: 1500,     // pause between API calls so the site's firewall doesn't see a burst
     maxBackoffMin: 30,      // if the site refuses everything, wait up to this long between retries
     requestTimeoutSec: 30,  // give up on a request that hasn't answered in this long
+    // The shop's home page carries Deals of the Day (its newest listings) in the page itself, and often
+    // answers faster than the listings requests at busy times, so it is read on its own pace too.
+    homeIntervalSec: 5,     // seconds between home-page reads; change it in the panel ("Home page every … sec")
+    homeTimeoutSec: 15,     // give up on a home-page read after this long
+    homeStaleSec: 60,       // a home-page copy older than this counts as out of date
+    homeStyles: ['you', 'fresh', 'plain'],   // the order to try ways of reading the home page; see BFA.probeHome()
     reloadEveryHours: 4,    // Tampermonkey only: reload the idle watcher tab this often to refresh login and the site's checks
     autoCart: {
       enabled: true,        // put new matches straight into your cart, so "Buy now" goes straight to checkout
@@ -402,6 +412,162 @@
     is_in_stock: !!f.inStock, is_purchasable: !!f.inStock,
   });
 
+  // ---------- the shop's home page ----------
+  // The home page carries Deals of the Day (the shop's newest listings) and a few category sections in
+  // the page itself. readHomePage() reads those products out of its HTML, in the shape the Store API
+  // gives, so the watches, alerts, Buy now and auto-cart work on them unchanged. Plain text work: no page
+  // is built and nothing on it loads or runs. Deals come first; a product is listed once, where it first
+  // appears. Never throws. (specs/001-homepage-deals-feed/contracts/home-page-reader.md)
+  const HOME_SECTIONS = {             // Elementor widget (Martfury theme) -> section kind
+    'martfury-product-deals-carousel': 'deals',
+    'martfury-product-tabs-carousel': 'tabs',
+    'martfury-products-list': 'list',
+  };
+  const SHOP_LINK = /^https:\/\/(www\.)?buyfromauction\.in\//i;
+  const classesOf = (tag) => (/\sclass\s*=\s*"([^"]*)"/i.exec(tag)?.[1] || '').split(/\s+/).filter(Boolean);
+  const attrOf = (tag, name) => { const m = new RegExp(`\\s${name}\\s*=\\s*"([^"]*)"`, 'i').exec(tag); return m ? decode(m[1]) : ''; };
+  const textIn = (html) => decode(String(html).replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+  // The first WooCommerce amount in this bit of HTML, in paise: "₹11,050.00" -> "1105000".
+  function amountIn(html) {
+    const i = html.search(/woocommerce-Price-amount/);
+    if (i < 0) return null;
+    const m = /(\d[\d,]*)(?:\.(\d+))?/.exec(textIn(html.slice(html.indexOf('>', i) + 1, i + 400)));
+    if (!m) return null;
+    return String(Number(m[1].replace(/,/g, '')) * 100 + Number(((m[2] || '') + '00').slice(0, 2)));
+  }
+  function homeProduct(chunk, liTag, section, pos) {
+    const cls = classesOf(liTag);
+    const id = Number(/\sdata-product_id\s*=\s*"(\d+)"/i.exec(chunk)?.[1] || cls.find((c) => /^post-\d+$/.test(c))?.slice(5) || 0);
+    const title = /<(h\d)\b[^>]*\bwoo-loop-product__title\b[^>]*>([\s\S]*?)<\/\1>/i.exec(chunk);
+    const name = (title && decode(title[2].replace(/<[^>]*>/g, '')).trim()) || attrOf(chunk, 'data-title').trim();
+    // Price: the sale amount (<ins>) or the only amount; the original price (<del>), else the same.
+    const p0 = chunk.search(/\sclass="(?:[^"]*\s)?price(?:\s[^"]*)?"/i);
+    let region = '';
+    if (p0 >= 0) { const rest = chunk.slice(p0); const stop = rest.slice(1).search(/<(?:h\d|div|li|\/li|a)\b/i); region = stop < 0 ? rest : rest.slice(0, stop + 1); }
+    const ins = /<ins\b[^>]*>([\s\S]*?)<\/ins>/i.exec(region), del = /<del\b[^>]*>([\s\S]*?)<\/del>/i.exec(region);
+    const price = ins ? amountIn(ins[1]) : amountIn(region.replace(/<del\b[\s\S]*?<\/del>/gi, ''));
+    if (!(id > 0) || !name || price == null) return null;
+    const link = (title && attrOf(/<a\b[^>]*>/i.exec(title[2])?.[0] || '', 'href')) || attrOf(/<a\b[^>]*>/i.exec(chunk)?.[0] || '', 'href');
+    // Picture: the lazy-load attributes hold the real address; inline placeholders and the shop's
+    // "no picture" image don't count (so the Photo filter says No photo, as for the Store API).
+    const img = /<img\b[^>]*>/i.exec(chunk)?.[0] || '';
+    const pick = (...names) => names.map((n) => attrOf(img, n)).find((v) => /^https?:\/\//i.test(v)) || '';
+    const src = pick('data-src', 'data-lazy-src', 'src');
+    const srcset = pick('data-srcset', 'data-lazy-srcset', 'srcset');
+    const placeholder = classesOf(img).includes('woocommerce-placeholder') || /woocommerce-placeholder/i.test(src);
+    return {
+      id, name, permalink: SHOP_LINK.test(link) ? link : '',
+      prices: { price, regular_price: (del && amountIn(del[1])) || price, currency_minor_unit: 2 },
+      images: src && !placeholder ? [{ src, thumbnail: src, srcset }] : [],
+      categories: cls.filter((c) => c.startsWith('product_cat-') && c.length > 12).map((c) => ({ slug: c.slice(12) })),
+      attributes: [],                 // brand and condition aren't on the home page; a regular check adds them
+      is_in_stock: cls.includes('instock'),        // no stock class: treated as sold out
+      is_purchasable: cls.includes('purchasable'),
+      sku: attrOf(chunk, 'data-product_sku'),
+      _home: { section, pos },
+    };
+  }
+  function readHomePage(html) {
+    const out = { kind: 'notShop', why: '', deals: [], others: [], sections: [], expireSec: null, dealsType: null, newestId: null };
+    try {
+      if (typeof html !== 'string' || !html.trim()) { out.why = 'empty page'; return out; }
+      // Every product in the page: <li class="… product type-product post-N …">.
+      const items = [];
+      for (const m of html.matchAll(/<li\b[^>]*>/gi)) {
+        const c = classesOf(m[0]);
+        if (c.includes('product') && c.includes('type-product')) items.push({ at: m.index, tag: m[0] });
+      }
+      if (!items.length) {
+        const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] || '';
+        const challenge = /just a moment|error 403 forbidden|attention required|access denied/i.test(title) || html.includes('/cdn-cgi/challenge-platform/');
+        out.why = challenge ? 'Cloudflare challenge' : 'no WooCommerce product markup';
+        return out;
+      }
+      if (!classesOf(/<body\b[^>]*>/i.exec(html)?.[0] || '').includes('home')) { out.why = 'not the home page'; return out; }
+      out.kind = 'home';
+      // The page's own content (#content), so the header's mini-cart and the footer are left out.
+      const cStart = Math.max(0, html.search(/<div\b[^>]*\sid="content"/i));
+      let cEnd = html.indexOf('<!-- #content -->', cStart);
+      if (cEnd < 0) { const f = html.slice(cStart).search(/<footer\b|\sid="site-footer"/i); cEnd = f < 0 ? html.length : cStart + f; }
+      // Sections run from their widget to the next widget.
+      const widgets = [];
+      for (const m of html.slice(cStart, cEnd).matchAll(/<div\b[^>]*\belementor-widget-[^>]*>/gi)) {
+        const type = classesOf(m[0]).find((c) => c.startsWith('elementor-widget-') && c !== 'elementor-widget-container');
+        if (type) widgets.push({ at: cStart + m.index, kind: HOME_SECTIONS[type.slice(17)] });
+      }
+      const inDeals = new Set(), inOthers = new Set();
+      const others = [];
+      widgets.forEach((wd, i) => {
+        if (!wd.kind) return;
+        const end = i + 1 < widgets.length ? widgets[i + 1].at : cEnd;
+        const seg = html.slice(wd.at, end);
+        const heading = /\sclass="(?:[^"]*\s)?cat-title(?:\s[^"]*)?"[^>]*>([\s\S]*?)<\/(?:h\d|a)>/i.exec(seg);
+        const title = (heading && textIn(heading[1])) || (wd.kind === 'deals' ? 'Deals of the Day' : wd.kind);
+        const key = wd.kind === 'deals' ? 'deals' : `${wd.kind}:${title}`;
+        // Category tabs: only the "New Arrivals" panel is filled in by the server.
+        let from = wd.at, to = end;
+        if (wd.kind === 'tabs') {
+          const panels = [...seg.matchAll(/<div\b[^>]*\btabs-panel\b[^>]*>/gi)].map((m) => ({ at: wd.at + m.index, c: classesOf(m[0]) }));
+          const k = panels.findIndex((p) => p.c.includes('tabs-panel') && p.c.includes('tabs-recent'));
+          if (k >= 0) { from = panels[k].at; to = k + 1 < panels.length ? panels[k + 1].at : end; }
+        }
+        if (wd.kind === 'deals') {
+          if (out.expireSec == null) {
+            const n = parseInt(attrOf(/<[a-z]+\b[^>]*\bmartfury-countdown\b[^>]*>/i.exec(seg)?.[0] || '', 'data-expire'), 10);
+            if (Number.isFinite(n)) out.expireSec = n;
+          }
+          if (out.dealsType == null) {
+            const t = classesOf(/<div\b[^>]*\bmf-product-deals-day\b[^>]*>/i.exec(seg)?.[0] || '').map((c) => /^deals-([a-z]+)$/.exec(c)?.[1]).find(Boolean);
+            if (t) out.dealsType = t;
+          }
+        }
+        const mine = items.filter((x) => x.at >= from && x.at < to);
+        const seen = new Set();
+        mine.forEach((x, j) => {
+          const p = homeProduct(html.slice(x.at, j + 1 < mine.length ? mine[j + 1].at : to), x.tag, key, 0);
+          if (!p || seen.has(p.id)) return;          // carousels repeat items as slides; the first one counts
+          seen.add(p.id);
+          if (wd.kind === 'deals') {
+            if (!inDeals.has(p.id)) { inDeals.add(p.id); p._home.pos = out.deals.length; out.deals.push(p); }
+          } else if (!inOthers.has(p.id)) { inOthers.add(p.id); others.push(p); }
+        });
+        out.sections.push({ key, title, count: seen.size });
+      });
+      // A product that is also a deal is listed with the deals only.
+      out.others = others.filter((p) => !inDeals.has(p.id));
+      const pos = {};
+      for (const p of out.others) p._home.pos = (pos[p._home.section] = (pos[p._home.section] ?? -1) + 1);
+      const all = [...out.deals, ...out.others].map((p) => p.id);
+      out.newestId = all.length ? Math.max(...all) : null;
+      return out;
+    } catch (e) {
+      return { kind: 'notShop', why: `could not read the page (${e && e.message})`, deals: [], others: [], sections: [], expireSec: null, dealsType: null, newestId: null };
+    }
+  }
+
+  // A copy of the home page safe to keep in the public repository as a test page (BFA.saveHome): the
+  // <body> tag and the page's own content (#content) only, so the header with your name, cart and
+  // logout link is gone, and no scripts, styles or one-time security codes (nonces).
+  function trimHomePage(html) {
+    const s = String(html || '');
+    const title = /<title[^>]*>[\s\S]*?<\/title>/i.exec(s)?.[0] || '<title>Buy From Auction</title>';
+    const cls = classesOf(/<body\b[^>]*>/i.exec(s)?.[0] || '').filter((c) => c !== 'logged-in');
+    const a = s.search(/<div\b[^>]*\sid="content"/i);
+    let content = '';
+    if (a >= 0) {
+      const mark = '<!-- #content -->', e = s.indexOf(mark, a);
+      const f = s.slice(a).search(/<footer\b|\sid="site-footer"/i);
+      content = e >= 0 ? s.slice(a, e + mark.length) : s.slice(a, f < 0 ? s.length : a + f);
+    }
+    content = content
+      .replace(/<script\b[\s\S]*?<\/script>/gi, '').replace(/<style\b[\s\S]*?<\/style>/gi, '')
+      .replace(/(nonce["']?\s*(?:[:=]|%3D)\s*["']?)[0-9a-f]{6,}/gi, '$1')
+      .replace(/(name=["'][^"']*nonce["']\s+value=["'])[0-9a-f]{6,}/gi, '$1')
+      .replace(/(value=["'])[0-9a-f]{6,}(["'][^>]*\sname=["'][^"']*nonce)/gi, '$1$2');
+    return `<!DOCTYPE html>\n<html lang="en-US">\n<head>\n<meta charset="UTF-8">\n${title}\n</head>\n`
+      + `<body class="${cls.join(' ')}">\n${content}\n</body>\n</html>\n`;
+  }
+
   // ---------- what the Clearance finder page gets ----------
   // Listings in stock, in bfa-sync.js's row shape ({ id, t: title, s: price, r: MRP, u: link, img, pub }),
   // and the links of listings seen sold out. `at` is when the watcher last saw the listing change (arrive,
@@ -426,7 +592,7 @@
   if (typeof window === 'undefined') {
     module.exports = {
       parseSpecs, evaluate, feedArrivals, conditionOf, finderSnapshot, WATCHLIST, SETTINGS, MATCHERS, windowAt, nextWindowStart,
-      parseKeyword, condTerms, condMatches, isPrivateLabel, asProduct,
+      parseKeyword, condTerms, condMatches, isPrivateLabel, asProduct, readHomePage, trimHomePage,
     };
     return;
   }
@@ -455,7 +621,7 @@
   const state = load(STORE, { alerted: {}, carted: {}, extraRules: [] });
   const save = () => store(STORE, state);
   const VERSION = '2.0.0';
-  if (state.ver !== VERSION) { state.level = 0; delete state.botParams; state.ver = VERSION; save(); }
+  if (state.ver !== VERSION) { state.level = 0; delete state.botParams; delete state.homeStyle; state.ver = VERSION; save(); }
   if ('tuning' in state) { delete state.tuning; save(); }       // settings of the old "Pace" panel
   if (state.intervalSec >= MIN_INTERVAL_SEC && state.intervalSec <= 3600) SETTINGS.intervalSec = state.intervalSec;
   const PAGE_SIZES = [20, 40, 100];
@@ -463,6 +629,9 @@
   const pageSize = () => (PAGE_SIZES.includes(state.perPage) ? state.perPage : DEFAULT_PAGE_SIZE);
 
   let view = load(VIEW, { matches: [], feed: [] });
+  // New listings started empty (first run, or BFA.clearFeed()): the first listings check is a starting
+  // point even when the home page already put listings there.
+  let apiFed = view.feed.length > 0;
   let viewJson = '';
   const saveView = () => { const j = JSON.stringify(view); if (j !== viewJson && store(VIEW, j)) viewJson = j; };
   const prefs = load(PREFS, { tab: 'matches', min: false, big: false, feedSeen: 0, feedSort: 'new', feedCondQ: '', feedPics: '', feedBrand: '' });
@@ -567,6 +736,47 @@
     return { res, url, t0, via: res.ok ? 'ok' : 'refused' };
   }
 
+  // One read of the shop's home page: its HTML as text, never shown, so none of its pictures, scripts or
+  // styles load. Ways to ask (SETTINGS.homeStyles, tried in that order; research R1):
+  //   you    this tab's cookies, like pressing reload (a logged-in page skips the shop's saved copies)
+  //   fresh  no cookies, and a one-off address (?_bfa=…) so no saved copy can answer
+  //   plain  no cookies, the plain address (may be a saved copy; the out-of-date check notices)
+  // Nothing is made to look like anything else. The time limit covers the whole page, not just its
+  // first byte. It doesn't wait for the listings requests' gap, but the next one keeps its gap after it.
+  // Never throws: { aborted } means the time limit was hit, { error } that there was no answer.
+  const HOME_STYLES = {
+    you: { credentials: 'include' },
+    fresh: { credentials: 'omit', bust: true },
+    plain: { credentials: 'omit' },
+  };
+  async function homeFetch(style) {
+    const how = HOME_STYLES[style] || HOME_STYLES.you;
+    const url = new URL('/', location.origin);
+    if (how.bust) url.searchParams.set('_bfa', String(Date.now()));
+    const t0 = Date.now();
+    lastReq = t0;
+    touchLock();
+    const out = { style, url: url.pathname + url.search, t0, status: null, ms: null, ttfbMs: null, bytes: 0, html: '', headers: {}, aborted: false, error: '' };
+    const ctl = new AbortController();
+    const limit = setTimeout(() => ctl.abort(), SETTINGS.homeTimeoutSec * 1000);
+    try {
+      const res = await fetch(url, { credentials: how.credentials, cache: 'no-store', headers: { Accept: 'text/html' }, signal: ctl.signal });
+      out.ttfbMs = Date.now() - t0;
+      out.status = res.status;
+      const h = (k) => res.headers.get(k) || '';
+      out.headers = { cfCache: h('cf-cache-status'), age: h('age'), xCache: h('x-cache') || h('x-varnish') || h('x-proxy-cache') || h('x-litespeed-cache'), cfMitigated: h('cf-mitigated') };
+      // On www. while the shop lives on the bare address (or the other way round): the browser can't read it.
+      if (res.redirected && new URL(res.url).origin !== location.origin) { out.error = 'the home page is on another address'; return out; }
+      out.html = await res.text();
+      out.bytes = out.html.length;
+      out.ms = Date.now() - t0;
+    } catch (e) {
+      if (e?.name === 'AbortError') out.aborted = true;
+      else out.error = String(e?.message || e || 'no answer');
+    } finally { clearTimeout(limit); }
+    return out;
+  }
+
   async function fetchProducts(params) {
     const key = JSON.stringify(params);
     if (skipUntil[key] > Date.now()) return { items: [], perPage: 0, skipped: true };
@@ -623,26 +833,53 @@
     };
   };
 
+  // A read refreshes a listing's price, stock, name, link and picture. It never erases what an earlier
+  // read knew (condition, brand, sharper picture, categories, when it was found…). The home page shows no
+  // condition or brand, so what it reads never blanks them, and it adds categories only when there are none.
+  function mergeListing(f, s, source) {
+    if (source !== 'home') { Object.assign(f, s); return; }
+    for (const [k, v] of Object.entries(s)) {
+      if (v === '' || v == null || (k === 'cat' && f.cat?.length)) continue;
+      f[k] = v;
+    }
+  }
+
   // Put this check's arrivals on top of the feed. Listings already there keep their place; their
   // price and stock are refreshed whenever a request reads them again.
-  function updateFeed(latest, pool, now) {
+  //   Listings requests ('api'): see feedArrivals. The very first check is what's listed, not arrivals.
+  //   Home page ('home'): any listing in stock that isn't here yet arrived (its sections mix categories,
+  //   so their order says nothing). Its first read after this page opened is a starting point: only deals
+  //   newer than every listing here are news. Until a listings request reads them, their condition and
+  //   brand are unknown (pend), and the Condition box lets them through.
+  function updateFeed(latest, pool, now, { source = 'api', first = false, dealIds = null } = {}) {
     const known = new Map(view.feed.map((f) => [f.id, f]));
     for (const p of pool.values()) {
       const f = known.get(p.id);
       if (!f) continue;
       const before = `${f.price}|${f.inStock}`;
-      Object.assign(f, slim(p));
+      mergeListing(f, slim(p), source);
+      if (source === 'api') delete f.pend;                     // condition and brand are known now
       if (`${f.price}|${f.inStock}` !== before) f.at = now;     // last price or stock change (see finderSnapshot)
     }
-    const baseline = !view.feed.length;      // first check ever: what's listed now, not arrivals
-    const arrivals = feedArrivals(latest, known);
-    if (arrivals.length) {
-      view.feed = [
-        ...arrivals.map((p) => ({ ...slim(p), t: now, ...(baseline ? { base: 1 } : {}) })),
-        ...view.feed,
-      ].slice(0, SETTINGS.feedSize);
+    let rows;
+    if (source === 'home') {
+      const newest = view.feed.length ? Math.max(...view.feed.map((f) => f.id)) : Infinity;
+      first = first || !view.feed.length;
+      const seen = new Set();
+      rows = latest.filter((p) => {
+        if (known.has(p.id) || seen.has(p.id) || !(p.is_in_stock && p.is_purchasable)) return false;
+        seen.add(p.id);
+        return true;
+      }).map((p) => ({ ...slim(p), t: now, src: 'home', pend: 1, ...(first && !(dealIds?.has(p.id) && p.id > newest) ? { base: 1 } : {}) }));
+      rows.sort((a, b) => !!a.base - !!b.base);               // news first, the starting point under it
+    } else {
+      const baseline = !view.feed.length || !apiFed;      // first check ever: what's listed now, not arrivals
+      apiFed = true;
+      rows = feedArrivals(latest, known).map((p) => ({ ...slim(p), t: now, src: 'api', ...(baseline ? { base: 1 } : {}) }));
     }
-    return { added: baseline ? 0 : arrivals.length, baseline: baseline ? arrivals.length : 0 };
+    if (rows.length) view.feed = [...rows, ...view.feed].slice(0, SETTINGS.feedSize);
+    const base = rows.filter((r) => r.base).length;
+    return { added: rows.length - base, baseline: base, deals: dealIds ? rows.filter((r) => !r.base && dealIds.has(r.id)).length : 0 };
   }
   // The "Match:" tag on New listings rows says what the Matches tab lists, so the two always agree.
   function tagFeed() {
@@ -741,47 +978,224 @@
         for (const f of want) if (!pool.has(f.id)) (asked.has(f.id) ? soldOut : unread).push(f);
       }
 
-      const now = Date.now();
-      // Asked for by ID and not returned in stock: sold out (or taken down). New listings drops them too.
-      for (const f of soldOut) { f.inStock = false; f.at = now; }
-      const found = [];
-      for (const p of pool.values()) { const hit = firstHit(p); if (hit) found.push({ p, ...hit }); }
-      const fresh = found.filter((m) => !state.alerted[m.p.id]);
-      fresh.forEach((m) => { state.alerted[m.p.id] = now; });
-      // A keyword's first search finds what is already in stock: shown under Matches, but no alert and
-      // nothing put in the cart. Listings that turn up after that are news. Listings already in New listings
-      // (asked for by ID) aren't news either.
-      const loud = fresh.filter((m) => !(m.rule.kw && !m.rule.ready) && !old.has(m.p.id));
-      // A full check replaces the match list. A quick one only refreshes the listings it re-read, so
-      // matches from the last full check stay until the next one (sold items drop out then at the latest).
-      const byId = new Map(full ? [] : view.matches.map((m) => [m.id, m]));
-      for (const id of pool.keys()) byId.delete(id);
-      for (const { p, rule, note } of found) byId.set(p.id, { ...slim(p), rule: rule.label, rid: rule.id, note, found: state.alerted[p.id] });
-      // Matches from New listings that couldn't be asked for by ID: listed as New listings has them, never
-      // alerted (they aren't new; their stock is as last seen).
-      for (const f of unread) {
-        const hit = firstHit(asProduct(f));
-        if (!hit || byId.has(f.id)) continue;
-        state.alerted[f.id] = state.alerted[f.id] || now;
-        const { t, base, match, at, ...item } = f;
-        byId.set(f.id, { ...item, rule: hit.rule.label, rid: hit.rule.id, note: hit.note, found: state.alerted[f.id] });
-      }
-      view.matches = [...byId.values()].sort((a, b) => (b.found || 0) - (a.found || 0) || b.id - a.id);
-      const feed = updateFeed(latest, pool, now);
-      tagFeed();
-      saveView();
-      sendLive();
-      status = { last: new Date(), errors, refused: errors - netErrors, timeouts, requests, full, ms: answerMs, ...feed, standby: false, blocked: false, offline: false };
-      state.lastCheck = now; save();
-      if (loud.length) {
-        alertUser(loud);                        // alert first: adding to the cart can take a while
-        autoCart(loud).catch((e) => console.warn('[BFA watcher] auto-cart stopped:', e));
-      }
+      const feed = ingest({ pool, latest, rs, full, soldOut, unread, old, firstHit, source: 'api', started: tickStarted });
+      status = { last: new Date(), errors, refused: errors - netErrors, timeouts, requests, full, ms: answerMs, added: feed.added, baseline: feed.baseline, standby: false, blocked: false, offline: false };
     } finally {
       running = false;
       lastDone = Date.now();
       render();
     }
+  }
+
+  // What both the listings checks and the home-page reads do with the products they got (`pool`, by ID;
+  // `latest`, the newest listings in order): Matches, New listings, alerts and auto-cart. One runs at a time
+  // (JavaScript does one thing at once), so the two never change the lists under each other.
+  //   full     a full check: the match list is rebuilt from what it read
+  //   soldOut  listings asked for by ID and not returned; unread: ones it couldn't ask for; old: asked for by ID
+  //   source   'api' (listings requests) or 'home' (the home page; first: its first read since this page opened)
+  //   started  when the check or read started
+  function ingest({ pool, latest, rs, full = false, soldOut = [], unread = [], old = new Set(), firstHit, source = 'api', started = Date.now(), first = false, dealIds = null }) {
+    firstHit = firstHit || ((p) => {
+      for (const rule of rs) { const note = evaluate(p, rule, SETTINGS); if (note) return { rule, note }; }
+      return null;
+    });
+    const now = Date.now();
+    // Asked for by ID and not returned in stock: sold out (or taken down). New listings drops them too.
+    for (const f of soldOut) { f.inStock = false; f.at = now; }
+    const found = [];
+    for (const p of pool.values()) { const hit = firstHit(p); if (hit) found.push({ p, ...hit }); }
+    const fresh = found.filter((m) => !state.alerted[m.p.id]);
+    fresh.forEach((m) => { state.alerted[m.p.id] = now; });
+    // A keyword's first search finds what is already in stock: shown under Matches, but no alert and
+    // nothing put in the cart. Listings that turn up after that are news. Listings already in New listings
+    // (asked for by ID) aren't news either.
+    const loud = fresh.filter((m) => !(m.rule.kw && !m.rule.ready) && !old.has(m.p.id));
+    // A full check replaces the match list (keeping matches the home page found while it ran). A quick one
+    // and a home-page read only refresh the listings they re-read, so matches from the last full check stay
+    // until the next one (sold items drop out then at the latest).
+    const before = new Map(view.matches.map((m) => [m.id, m]));
+    const inFeed = new Map(view.feed.map((f) => [f.id, f]));
+    const byId = new Map(full ? view.matches.filter((m) => (m.found || 0) > started).map((m) => [m.id, m]) : before);
+    for (const id of pool.keys()) byId.delete(id);
+    for (const { p, rule, note } of found) {
+      // The home page doesn't show condition or brand: keep what an earlier read knew.
+      const item = slim(p), had = before.get(p.id), f = inFeed.get(p.id);
+      for (const k of ['cond', 'br', 'big']) if (!item[k] && (had?.[k] || f?.[k])) item[k] = had?.[k] || f?.[k];
+      byId.set(p.id, { ...item, rule: rule.label, rid: rule.id, note, found: state.alerted[p.id] });
+    }
+    // Matches from New listings that couldn't be asked for by ID: listed as New listings has them, never
+    // alerted (they aren't new; their stock is as last seen).
+    for (const f of unread) {
+      const hit = firstHit(asProduct(f));
+      if (!hit || byId.has(f.id)) continue;
+      state.alerted[f.id] = state.alerted[f.id] || now;
+      const { t, base, match, at, src, pend, ...item } = f;
+      byId.set(f.id, { ...item, rule: hit.rule.label, rid: hit.rule.id, note: hit.note, found: state.alerted[f.id] });
+    }
+    view.matches = [...byId.values()].sort((a, b) => (b.found || 0) - (a.found || 0) || b.id - a.id);
+    const feed = updateFeed(latest, pool, now, { source, first, dealIds });
+    tagFeed();
+    saveView();
+    sendLive();
+    state.lastCheck = now; save();
+    if (loud.length) {
+      alertUser(loud);                        // alert first: adding to the cart can take a while
+      autoCart(loud).catch((e) => console.warn('[BFA watcher] auto-cart stopped:', e));
+    }
+    return { ...feed, found, loud };
+  }
+
+  // ---------- the home-page check ----------
+  // Its own loop beside the listings checks, with its own timer, "reading" flag and back-off, so a slow
+  // listings request never holds up the deals and the other way round (research R6). It shares the watch
+  // hours, the one-checking-tab lock and "Check now". Paced from the start of one read to the start of the
+  // next; never two reads at once. Deals of the Day are handled before the page's other sections.
+  const MIN_HOME_SEC = 5;
+  const DEFAULT_HOME_SEC = Math.min(3600, Math.max(MIN_HOME_SEC, Math.round(SETTINGS.homeIntervalSec) || MIN_HOME_SEC));
+  if ('homeSec' in state && !(state.homeSec >= MIN_HOME_SEC && state.homeSec <= 3600)) { delete state.homeSec; save(); }
+  let homeTimer = null, homeNextAt = null, homeRunning = false, homeStarted = false, homeProbing = false, homeLastStart = 0;
+  let homeStreak = 0, homeSlowStreak = 0, homeLast = null;
+  const homeRecent = [];                 // the last 60 reads, for BFA.home() and the status line
+  // Out-of-date check (research R2): the Deals countdown says how long until the shop's midnight, worked
+  // out when the page was made. A current copy keeps start + countdown steady; a saved copy is later by its age.
+  let minEndAt = Infinity, endDay = '', staleSince = 0, behind = [], notedNoDeals = false, noDealsNoteUntil = 0;
+  const homeIntervalMs = () => (state.homeSec || DEFAULT_HOME_SEC) * 1000;
+  // After refusals the wait doubles, up to a minute, so reads come back within a minute of the shop
+  // answering normally again (SC-006).
+  const homeDelay = () => (homeStreak
+    ? Math.max(homeIntervalMs(), Math.min(SETTINGS.maxBackoffMin * 60000, 60000, homeIntervalMs() * 2 ** homeStreak))
+    : homeIntervalMs());
+  const homeStyle = () => (SETTINGS.homeStyles.includes(state.homeStyle) ? state.homeStyle : SETTINGS.homeStyles[0]) || 'you';
+
+  function homeSchedule(ms, { force = false } = {}) {
+    if (stopped) return;
+    clearTimeout(homeTimer);
+    homeNextAt = Date.now() + ms;
+    homeTimer = setTimeout(async () => {
+      if (!force && !windowAt()) { homeSleepUntilWindow(); return; }
+      const started = Date.now();
+      try { await homeTick(); } finally {
+        if (!stopped) {
+          // A read that ran past its due time: the next starts as soon as it ended.
+          let wait = Math.max(250, homeDelay() - (Date.now() - started));
+          const w = windowAt();
+          if (w?.end && Date.now() + wait > w.end.getTime()) {          // don't run past the end of watch hours
+            const after = new Date(w.end.getTime() + 1000);
+            wait = windowAt(after) ? after - Date.now() : nextWindowStart(after) - Date.now() + 1000;
+          }
+          homeSchedule(Math.max(250, wait)); render();
+        }
+      }
+    }, ms);
+  }
+  function homeSleepUntilWindow() { homeSchedule(Math.max(1000, nextWindowStart() - Date.now() + 1000)); }
+  // "Check now": a read straight away (even outside watch hours), but never sooner than 5 s after the last one started.
+  function homeNow() {
+    if (stopped || homeRunning) return;
+    homeSchedule(Math.max(0, homeLastStart + MIN_HOME_SEC * 1000 - Date.now()), { force: true });
+  }
+
+  async function homeTick() {
+    if (homeRunning || homeProbing || stopped) return;
+    if (!haveLock()) { status.standby = true; render(); return; }
+    status.standby = false;
+    homeRunning = true;
+    homeLastStart = Date.now();
+    render();
+    try {
+      const r = await homeFetch(homeStyle());
+      takeHomeRead(r, r.html ? readHomePage(r.html) : null);
+    } catch (e) {
+      console.warn('[BFA watcher] home-page read failed:', e);
+    } finally {
+      homeRunning = false;
+      render();
+    }
+  }
+
+  // What a read's answer means (data-model §2), what it changes, and what the status line says.
+  // Only an answer that is the shop's home page reaches the lists; nothing else changes any listing.
+  function takeHomeRead(r, page, { test = false } = {}) {
+    const h = r.headers || {}, st = r.status;
+    const read = {
+      started: r.t0, ms: r.ms, ttfbMs: r.ttfbMs, style: r.style, status: st, outcome: 'ok', why: '',
+      deals: page?.deals.length || 0, others: page?.others.length || 0, added: 0, addedDeals: 0,
+      expireSec: page?.expireSec ?? null, dealsType: page?.dealsType ?? null, endAt: null, ageSec: null, stale: false,
+      cache: [h.cfCache && `cf ${h.cfCache}`, h.age && `age ${h.age}`, h.xCache && `x-cache ${h.xCache}`].filter(Boolean).join(', '),
+      newestId: page?.newestId ?? null, ...(test ? { test: true } : {}),
+    };
+    if (r.aborted) { read.outcome = 'slow'; read.why = `no answer within ${SETTINGS.homeTimeoutSec} s`; }
+    else if (r.error) { read.outcome = 'offline'; read.why = r.error; }
+    else if ([403, 429, 503].includes(st) || h.cfMitigated) { read.outcome = 'refused'; read.why = page?.why === 'Cloudflare challenge' ? page.why : `HTTP ${st}`; }
+    else if (st >= 500) { read.outcome = 'slow'; read.why = `the shop answered HTTP ${st}`; }     // overloaded
+    else if (!page || page.kind !== 'home') { read.outcome = 'notShop'; read.why = page?.why || `HTTP ${st}`; }
+    else if (!page.sections.some((s) => s.key === 'deals')) read.outcome = 'noDeals';
+    const o = read.outcome;
+    if (o === 'refused' || o === 'notShop') {
+      homeStreak++;
+      // Try the next way of asking (as the listings requests do), and stay with whichever works.
+      const i = SETTINGS.homeStyles.indexOf(homeStyle());
+      if (!test && i >= 0 && i + 1 < SETTINGS.homeStyles.length) {
+        state.homeStyle = SETTINGS.homeStyles[i + 1]; save();
+        console.info(`[BFA watcher] home page: switched to read style ${state.homeStyle} (${o}: ${read.why})`);
+      }
+    } else if (o === 'ok' || o === 'noDeals') { homeStreak = 0; homeSlowStreak = 0; }
+    else if (o === 'slow') homeSlowStreak++;
+    if (o === 'ok' && !test) homeFreshness(read, Number(h.age) || 0);
+    if (o === 'ok' || o === 'noDeals') {
+      const res = homeIngest(page, read.started, { stale: read.stale, test });
+      read.added = res.added; read.addedDeals = res.deals; read.baseline = res.baseline;
+      if (o === 'noDeals' && !notedNoDeals) { notedNoDeals = true; noDealsNoteUntil = Date.now() + 10 * 60000; }
+    }
+    if (o !== 'ok' && o !== 'noDeals') console.warn(`[BFA watcher] home page ${o}: ${read.why}`);
+    homeLast = read;
+    homeRecent.push(read);
+    if (homeRecent.length > 60) homeRecent.shift();
+    return read;
+  }
+
+  function homeFreshness(read, headerAge = 0) {
+    let age = null;
+    if (read.expireSec != null) {
+      read.endAt = read.started + read.expireSec * 1000;
+      const day = new Date(read.started).toDateString();
+      // A new deal period (the countdown passed midnight, +24 h) or a new day starts the comparison again.
+      if (day !== endDay || read.endAt > minEndAt + 12 * 3600000) { minEndAt = Infinity; endDay = day; }
+      minEndAt = Math.min(minEndAt, read.endAt);
+      age = (read.endAt - minEndAt) / 1000;
+    }
+    if (headerAge > (age ?? 0)) age = headerAge;          // a saved copy's own age, when the shop says it
+    read.ageSec = age == null ? null : Math.round(age);
+    // Second sign: for 3 reads in a row over 30 s, the listings check knows a listing in stock that is
+    // newer than anything on this copy (only listings it found in the last 15 minutes count).
+    let apiNewest = 0;
+    for (const f of view.feed) if (f.src === 'api' && f.inStock && read.started - f.t < 15 * 60000 && f.id > apiNewest) apiNewest = f.id;
+    if (read.newestId != null && apiNewest > read.newestId) behind.push(read.started); else behind = [];
+    const lagging = behind.length >= 3 && behind[behind.length - 1] - behind[0] >= 30000;
+    read.stale = (read.ageSec != null && read.ageSec > SETTINGS.homeStaleSec) || lagging;
+    staleSince = read.stale ? staleSince || read.started : 0;
+  }
+
+  // The page's products into the lists: deals first. The home page shows no brand or condition, so the
+  // ones an earlier read knew are used for matching. An out-of-date copy only adds listings that aren't
+  // here yet: it doesn't change the price or stock of the ones that are.
+  function homeIngest(page, started, { stale = false, test = false } = {}) {
+    const feedById = new Map(view.feed.map((f) => [f.id, f])), matchById = new Map(view.matches.map((m) => [m.id, m]));
+    let list = [...page.deals, ...page.others];
+    if (stale) list = list.filter((p) => !feedById.has(p.id) && !matchById.has(p.id));
+    for (const p of list) {
+      const k = feedById.get(p.id) || matchById.get(p.id);
+      p.attributes = [
+        ...(k?.br ? [{ taxonomy: 'pa_brand', terms: [{ name: k.br }] }] : []),
+        ...(k?.cond ? [{ taxonomy: 'pa_condition', terms: [{ name: k.cond }] }] : []),
+      ];
+    }
+    const first = !homeStarted;
+    if (!test) homeStarted = true;
+    return ingest({
+      pool: new Map(list.map((p) => [p.id, p])), latest: list, rs: rules(), source: 'home', started,
+      first, dealIds: new Set(page.deals.map((p) => p.id)),
+    });
   }
 
   // ---------- add to cart ----------
@@ -1272,7 +1686,7 @@
   .alerts{display:flex;align-items:center;gap:10px;padding:8px 14px;font-size:13px;color:var(--muted);border-bottom:1px solid var(--line)}
   .alerts .msg{flex:1}
   .alerts.off{background:var(--warn-bg);color:var(--warn-ink);font-weight:600}
-  .note{padding:8px 14px;font-size:13px;font-weight:600;background:var(--warn-bg);color:var(--warn-ink);border-bottom:1px solid var(--line)}
+  .note{padding:8px 14px;font-size:13px;font-weight:600;white-space:pre-line;background:var(--warn-bg);color:var(--warn-ink);border-bottom:1px solid var(--line)}
   .bar{display:flex;flex-direction:column;border-bottom:1px solid var(--line)}
   .tabs{display:flex}
   .tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 14px;border-top:1px solid var(--line)}
@@ -1401,6 +1815,8 @@
           <div class="pace">
             <label class="every">Check every <input type="number" min="${MIN_INTERVAL_SEC}" max="3600" step="1" inputmode="numeric"
               title="Seconds between checks (${MIN_INTERVAL_SEC} at the fastest). Empty it for the default, ${DEFAULT_INTERVAL_SEC}."> sec</label>
+            <label class="every">Home page every <input data-f="home" type="number" min="${MIN_HOME_SEC}" max="3600" step="1" inputmode="numeric"
+              title="Seconds between reads of the shop's home page (${MIN_HOME_SEC} at the fastest). Empty it for the default, ${DEFAULT_HOME_SEC}."> sec</label>
             <label class="every">Read <select title="Listings asked for per request. Fewer come back faster when the shop is busy; a burst of new listings is read page after page.">${PAGE_SIZES.map((n) => `<option value="${n}">${n}</option>`).join('')}</select> per request</label>
           </div>
           <button class="btn" data-a="scan" type="button">Check now</button>
@@ -1469,6 +1885,11 @@
     const s = Math.round((t - Date.now()) / 1000);
     return s <= 1 ? 'now' : s < 90 ? `in ${s} s` : s < 3600 ? `in ${Math.round(s / 60)} min` : `at ${clock(t)}`;
   };
+  const agoTxt = (t) => {
+    const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+    return s < 90 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `at ${clock(t)}`;
+  };
+  const secsTxt = (ms) => `${(ms / 1000).toFixed(ms < 9950 ? 1 : 0)} s`;
   const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
   const isNewMatch = (m) => m.found && Date.now() - m.found < 10 * 60000;
   const isBig = () => !!prefs.big && !minimized;
@@ -1489,6 +1910,7 @@
     const $ = (s) => root.querySelector(s);
     ui = {
       panel: $('.panel'), dot: $('.dot'), sum: $('.sum'), state: $('.state'), sub: $('.sub'), sec: $('.every input'), per: $('.every select'),
+      homeSec: $('.every input[data-f="home"]'),
       alerts: $('.alerts'), alertsMsg: $('.alerts .msg'), alertsBtn: $('.alerts .btn'), note: $('.note'),
       tabs: [...root.querySelectorAll('.tab')], matches: $('[data-list="matches"]'), feed: $('[data-list="feed"]'),
       jump: $('.jump'), bigBtn: $('[data-a="big"]'), minBtn: $('[data-a="min"]'),
@@ -1510,6 +1932,9 @@
     root.addEventListener('click', onPanelClick);
     ui.sec.addEventListener('change', () => setIntervalSec(ui.sec.value));
     ui.sec.addEventListener('keydown', (e) => { if (e.key === 'Enter') ui.sec.blur(); });
+    ui.homeSec.value = state.homeSec || DEFAULT_HOME_SEC;
+    ui.homeSec.addEventListener('change', () => setHomeSec(ui.homeSec.value));
+    ui.homeSec.addEventListener('keydown', (e) => { if (e.key === 'Enter') ui.homeSec.blur(); });
     ui.per.value = String(pageSize());
     ui.per.addEventListener('change', () => setPageSize(ui.per.value));
     let typing = 0, typingCond = 0, raf = 0;
@@ -1541,7 +1966,7 @@
       return;
     }
     switch (el.dataset.a) {
-      case 'scan': tick({ full: true }); break;
+      case 'scan': tick({ full: true }); homeNow(); break;
       case 'min': setMin(!minimized); break;
       case 'big': setBig(!prefs.big); break;
       case 'alerts': alertsAction(el.dataset.kind); break;
@@ -1618,6 +2043,23 @@
     render();
   }
 
+  // The "Home page every … sec" box: applies from the next read (a read in progress carries on).
+  let homeFlash = null;
+  function setHomeSec(raw) {
+    const n = Math.round(Number(raw));
+    const sec = String(raw).trim() === '' || !(n > 0) ? DEFAULT_HOME_SEC : Math.min(3600, Math.max(MIN_HOME_SEC, n));
+    if (sec === DEFAULT_HOME_SEC) delete state.homeSec; else state.homeSec = sec;
+    save();
+    if (ui) {
+      ui.homeSec.value = sec;
+      ui.homeSec.classList.add('ok');
+      clearTimeout(homeFlash);
+      homeFlash = setTimeout(() => ui?.homeSec.classList.remove('ok'), 1500);
+    }
+    if (!homeRunning && !homeProbing && !stopped && homeTimer && windowAt()) homeSchedule(Math.max(1000, homeDelay() - (Date.now() - homeLastStart)));
+    render();
+  }
+
   // The "Read … per request" box: applies from the next request.
   let perFlash = null;
   function setPageSize(raw) {
@@ -1687,25 +2129,27 @@
   function renderStatus() {
     const win = windowAt();
     const next = nextAt ? untilTxt(nextAt) : 'soon';
+    const home = homeTxt(), withHome = (s) => (home ? `${home} · ${s}` : s);
     let tone = 'live', title, sub;
     if (status.standby) {
       tone = 'idle'; title = 'Standing by';
       sub = 'Another buyfromauction.in tab is doing the checks; this one shows the same results.';
-    } else if (!win && !running) {
+    } else if (!win && !running && !homeRunning) {
       tone = 'idle'; title = `Asleep until ${new Date(nextAt || nextWindowStart()).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
       sub = `Watch hours are ${hoursSummary()}. "Check now" still works.`;
     } else if (status.offline && status.slow && !running) {
       tone = 'warn'; title = 'The shop is slow to answer';
-      sub = `No answer within ${SETTINGS.requestTimeoutSec} s. Trying again ${next}.${pageSize() > 20 ? ' Reading 20 per request may help.' : ''}`;
+      sub = withHome(`No answer within ${SETTINGS.requestTimeoutSec} s. Trying again ${next}.${pageSize() > 20 ? ' Reading 20 per request may help.' : ''}`);
     } else if (status.offline && !running) {
       tone = 'warn'; title = 'No connection to the shop';
-      sub = `Trying again ${next}, or as soon as the connection is back.`;
+      sub = withHome(`Trying again ${next}, or as soon as the connection is back.`);
     } else if (status.blocked && !running) {
       tone = 'bad'; title = 'The shop is refusing requests';
-      sub = `It answered HTTP 403. Trying again ${next}. BFA.probe() in the console shows what it allows.`;
+      sub = withHome(`It answered HTTP 403. Trying again ${next}. BFA.probe() in the console shows what it allows.`);
     } else {
-      title = `Watching · every ${SETTINGS.intervalSec} sec`;
-      sub = `${running ? 'Checking now…' : `Next check ${next}`}${status.last ? ` · ${lastCheckTxt()}` : ''}`;
+      if (homeFailing()) tone = 'warn';
+      title = `Watching · home page every ${homeIntervalMs() / 1000} sec · listings every ${SETTINGS.intervalSec} sec`;
+      sub = withHome(`${running ? 'Checking now…' : `Next check ${next}`}${status.last ? ` · ${lastCheckTxt()}` : ''}`);
     }
     ui.dot.className = `dot ${tone}${running ? ' busy' : ''}`;
     setText(ui.state, title);
@@ -1719,10 +2163,33 @@
     const s = status;
     const what = s.baseline ? `loaded the ${s.baseline} newest listings`
       : `last check found ${s.added ? plural(s.added, 'new listing') : 'no new listings'}`;
-    const secs = (ms) => `${(ms / 1000).toFixed(ms < 9950 ? 1 : 0)} s`;
     return `${what}${s.refused ? `, ${plural(s.refused, 'request')} refused` : ''}`
-      + `${s.timeouts ? `, ${plural(s.timeouts, 'request')} timed out` : ''}${s.ms != null ? ` · the shop answered in ${secs(s.ms)}` : ''}`;
+      + `${s.timeouts ? `, ${plural(s.timeouts, 'request')} timed out` : ''}${s.ms != null ? ` · the shop answered in ${secsTxt(s.ms)}` : ''}`;
   }
+  // The home-page part of the status line (contracts/watcher-interfaces.md §1.2).
+  function homeTxt() {
+    if (homeRunning) return 'Home page: reading…';
+    const r = homeLast;
+    if (!r || status.standby) return '';
+    const next = homeNextAt ? untilTxt(homeNextAt) : 'soon';
+    switch (r.outcome) {
+      case 'slow': return homeSlowStreak >= 3 ? `Home page slow: ${r.why}` : `Home page: ${r.why}; next read ${next}`;
+      case 'refused': return `Home page refused (HTTP ${r.status ?? '?'}); next try ${next}`;
+      case 'notShop': return r.why === 'Cloudflare challenge'
+        ? `Home page sent a security check page; next try ${next}`
+        : `Home page: the answer wasn't the shop's home page (${r.why}); next try ${next}`;
+      case 'offline': return r.why === 'the home page is on another address' ? `Home page: ${r.why}; open buyfromauction.in` : 'Home page: no connection';
+      default: {
+        if (staleSince) return r.ageSec > SETTINGS.homeStaleSec ? `Home page copy looks about ${staleMin(r)} min old` : 'Home page copy looks out of date';
+        const took = r.ms != null ? ` (answered in ${secsTxt(r.ms)})` : '';
+        if (r.added) return `Home page: ${plural(r.added, r.addedDeals === r.added ? 'new deal' : 'new listing')} ${agoTxt(r.started)}${took}`;
+        return `Home page: nothing new ${agoTxt(r.started)}${took}`;
+      }
+    }
+  }
+  const staleMin = (r) => Math.max(1, Math.round((r.ageSec || 0) / 60));
+  const homeFailing = () => !!homeLast && (['refused', 'notShop', 'offline'].includes(homeLast.outcome)
+    || (homeLast.outcome === 'slow' && homeSlowStreak >= 3) || !!staleSince);
 
   function alertsInfo() {
     const perm = 'Notification' in window ? Notification.permission : 'unsupported';
@@ -1755,8 +2222,15 @@
     if (pausedNote && Date.now() < pausedUntil) notes.push(pausedNote);
     if (SETTINGS.autoCart?.enabled && document.body && !document.body.classList.contains('logged-in'))
       notes.push("You're not logged in, so items go into a guest cart. Log in to buyfromauction.in in this tab.");
+    if (Date.now() < noDealsNoteUntil)
+      notes.push("The shop's home page has no Deals of the Day section right now; using its other sections and the regular checks.");
+    if (staleSince && homeLast) {
+      notes.push(homeLast.ageSec > SETTINGS.homeStaleSec
+        ? `The home page the watcher gets looks out of date (about ${staleMin(homeLast)} min old). Deals from it are still shown and alerted.`
+        : 'The home page the watcher gets looks out of date (it lacks listings the regular checks found). Deals from it are still shown and alerted.');
+    }
     ui.note.hidden = !notes.length;
-    setText(ui.note, notes.join(' '));
+    setText(ui.note, notes.join('\n'));
   }
 
   function feedUnread() {
@@ -1870,7 +2344,8 @@
   const privateLabel = (f) => !!(f.pl || isPrivateLabel(f.name));       // items saved before 2.6 have no pl flag
   function feedItems() {
     const words = norm(feedQuery).split(' ').filter(Boolean), cond = condTerms(prefs.feedCondQ || '');
-    const items = view.feed.filter((f) => f.inStock && condMatches(f.cond || '', cond)
+    // A listing the home page found isn't hidden for its condition until a listings check has read it.
+    const items = view.feed.filter((f) => f.inStock && (f.pend || condMatches(f.cond || '', cond))
       && (!prefs.feedPics || (prefs.feedPics === 'no') === !f.img)
       && (!prefs.feedBrand || (prefs.feedBrand === 'pl') === privateLabel(f))
       && words.every((w) => norm(`${f.name} ${f.cond || ''}`).includes(w)));
@@ -2024,19 +2499,95 @@
     matches: () => view.matches.map((m) => ({ watch: m.rule, name: m.name, price: m.price, detail: m.note, link: m.link })),
     feed: () => view.feed.map((f) => ({ seen: new Date(f.t).toLocaleString(), name: f.name, condition: f.cond || '', price: f.price, inStock: f.inStock, match: f.match || '', link: f.link })),
     /** Empty the "New listings" screen; the next check starts it again from what's listed then. */
-    clearFeed() { view.feed = []; saveView(); render(); },
-    scanNow: () => tick({ full: true }),
+    clearFeed() { view.feed = []; apiFed = false; saveView(); render(); },
+    scanNow: () => { homeNow(); return tick({ full: true }); },
     /** Open the Clearance finder page (SETTINGS.finderUrl) in a tab of its own. */
     finder: openFinder,
     /** Read or change the seconds between checks, e.g. BFA.interval(15). */
     interval(sec) { if (sec !== undefined) setIntervalSec(sec); return SETTINGS.intervalSec; },
+    /** Read or change the seconds between home-page reads, e.g. BFA.homeInterval(8). */
+    homeInterval(sec) { if (sec !== undefined) setHomeSec(sec); return homeIntervalMs() / 1000; },
+    /** The home-page check: request style, next read, back-off, the last read and the last 60. */
+    home: () => ({ style: homeStyle(), next: homeNextAt, running: homeRunning, streak: homeStreak, last: homeLast, recent: [...homeRecent] }),
+    /** Peak-time measurement: `rounds` reads in each request style, one at a time and at least 5 s apart.
+     *  Doesn't touch the lists. Compare with BFA.probe() (the listings requests) at the same moment. */
+    async probeHome({ rounds = 3 } = {}) {
+      homeProbing = true;
+      try {
+        while (homeRunning) await sleep(200);
+        const rows = [];
+        let last = 0;
+        for (const style of SETTINGS.homeStyles) {
+          for (let i = 0; i < rounds; i++) {
+            const wait = last + MIN_HOME_SEC * 1000 - Date.now();
+            if (wait > 0) await sleep(wait);
+            last = Date.now();
+            const r = await homeFetch(style);
+            const page = r.html ? readHomePage(r.html) : null;
+            rows.push({
+              style, status: r.status ?? (r.aborted ? `no answer in ${SETTINGS.homeTimeoutSec} s` : r.error || 'no answer'),
+              ttfbMs: r.ttfbMs, ms: r.ms, bytes: r.bytes, kind: page ? (page.kind === 'home' ? 'home page' : `not the home page: ${page.why}`) : '',
+              deals: page?.deals.length ?? '', newestId: page?.newestId ?? '', expireSec: page?.expireSec ?? '',
+              ageSec: '', cfCache: r.headers.cfCache || '', age: r.headers.age || '', xCache: r.headers.xCache || '',
+              _endAt: page?.expireSec != null ? r.t0 + page.expireSec * 1000 : null,
+            });
+          }
+        }
+        // How old each copy looks: its countdown's end against the earliest end seen in this probe.
+        const ends = rows.map((x) => x._endAt).filter((x) => x != null);
+        const minEnd = ends.length ? Math.min(...ends) : null;
+        for (const x of rows) {
+          const a = Math.max(x._endAt != null && minEnd != null ? (x._endAt - minEnd) / 1000 : 0, Number(x.age) || 0);
+          x.ageSec = x._endAt != null || x.age ? Math.round(a) : '';
+          delete x._endAt;
+        }
+        console.table(rows);
+        const median = (v) => { const s = v.filter((n) => n != null).sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : null; };
+        console.table(SETTINGS.homeStyles.map((style) => {
+          const mine = rows.filter((x) => x.style === style), good = mine.filter((x) => x.status === 200 && x.kind === 'home page');
+          return { style, homePages: `${good.length} of ${mine.length}`, medianMs: median(good.map((x) => x.ms)), maxAgeSec: good.length ? Math.max(...good.map((x) => Number(x.ageSec) || 0)) : '' };
+        }));
+        return rows;
+      } finally { homeProbing = false; }
+    },
+    /** Download the home page as the server sends it, trimmed of your name, cart and security codes:
+     *  the test page tests/fixtures/home-raw.html. */
+    async saveHome() {
+      const r = await homeFetch(homeStyle());
+      if (!r.html) { console.warn('[BFA watcher] saveHome: no page', r.aborted ? `(no answer within ${SETTINGS.homeTimeoutSec} s)` : r.error || r.status); return null; }
+      const page = readHomePage(r.html), html = trimHomePage(r.html);
+      const d = new Date(), two = (n) => String(n).padStart(2, '0');
+      const file = `home-raw-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.html`;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+      a.download = file;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      console.info(`[BFA watcher] saved ${file}: HTTP ${r.status}, ${page.kind}, ${page.deals.length} deals (${page.dealsType}), `
+        + `${page.others.length} others. Check it has no name, e-mail or cart before committing it.`);
+      return { file, status: r.status, kind: page.kind, deals: page.deals.length, dealsType: page.dealsType, expireSec: page.expireSec, bytes: html.length };
+    },
+    /** Run a saved home page (its HTML as text) through the same steps as a real read, without the network:
+     *  Matches, New listings, alerts, Buy now and the status line. Only in the checking tab. */
+    testHome(html) {
+      if (!haveLock()) { console.info('[BFA watcher] testHome runs only in the tab doing the checks (this one is standing by).'); return null; }
+      const page = readHomePage(String(html ?? ''));
+      const read = takeHomeRead({ t0: Date.now(), ms: 0, ttfbMs: 0, style: 'test', status: 200, headers: {} }, page, { test: true });
+      if (homeTimer && !homeRunning && !homeProbing) homeSchedule(homeDelay());     // a refusal backs off like a real one
+      render();
+      return read;
+    },
     perPage(n) { if (n !== undefined) setPageSize(n); return pageSize(); },
     testAlert,
     // Test add-to-cart with any product id (it really adds it; remove it from the cart after).
     addToCart: (id) => addToCart({ id: Number(id) || id }),
     test: (name) => parseSpecs(name),
     // Re-alert on everything currently matching and retry the richest request style.
-    reset() { state.alerted = {}; state.level = 0; for (const k of Object.keys(cartInfo)) delete cartInfo[k]; save(); tick({ full: true }); },
+    reset() {
+      state.alerted = {}; state.level = 0; delete state.homeStyle; homeStreak = 0;
+      for (const k of Object.keys(cartInfo)) delete cartInfo[k];
+      save(); tick({ full: true }); homeNow();
+    },
     // Shows which request shapes the site accepts right now.
     async probe() {
       const tests = [
@@ -2047,14 +2598,21 @@
       ];
       const rows = [];
       for (const [test, q] of tests) {
-        const { res, url, via } = await get(q);
-        rows.push({ test, status: res.status, via, url: url.pathname + url.search });
+        // ms: until the whole answer arrived, to compare with BFA.probeHome().
+        try {
+          const { res, url, via, t0 } = await get(q);
+          await res.text();
+          rows.push({ test, status: res.status, via, ms: Date.now() - t0, url: url.pathname + url.search });
+        } catch (e) {
+          rows.push({ test, status: e.name === 'AbortError' ? `no answer in ${SETTINGS.requestTimeoutSec} s` : String(e.message || e), via: 'none', ms: null, url: '' });
+        }
       }
       console.table(rows);
       return rows;
     },
-    stop() { stopped = true; clearTimeout(timer); timer = null; host?.remove(); host = null; ui = null; },
-    start() { if (!timer) { stopped = false; mount(); schedule(0); } },
+    stop() { stopped = true; clearTimeout(timer); timer = null; clearTimeout(homeTimer); homeTimer = null; host?.remove(); host = null; ui = null; },
+    // The home page first, so the listings request keeps its gap after it.
+    start() { if (!timer) { stopped = false; mount(); homeSchedule(0); schedule(0); } },
     settings: SETTINGS,
   };
 
@@ -2095,6 +2653,7 @@
   const stallMs = () => Math.max(5 * 60000, SETTINGS.requestTimeoutSec * 1000 * VARIANTS.length * 3);
   const overdueMs = () => Math.max(60000, nextDelay() * 3);
   function catchUp(reason) {
+    homeCatchUp();
     if (stopped || !timer) return;
     if (running && Date.now() - tickStarted > stallMs()) running = false;   // a check that never finished
     if (running || !nextAt || Date.now() - nextAt < overdueMs()) return;    // on schedule
@@ -2104,6 +2663,14 @@
     console.info('[BFA watcher]', pausedNote);
     if (status.offline) blockedStreak = 0;
     schedule(0, { full: true });
+  }
+  // The home-page loop on its own: a read long overdue (a frozen or sleeping tab) runs at once.
+  function homeCatchUp() {
+    if (stopped || !homeTimer || homeProbing) return;
+    if (homeRunning && Date.now() - homeLastStart > Math.max(60000, SETTINGS.homeTimeoutSec * 4000)) homeRunning = false;   // never finished
+    if (homeRunning || !homeNextAt || Date.now() - homeNextAt < Math.max(60000, homeIntervalMs() * 3)) return;
+    if (!windowAt()) { homeSleepUntilWindow(); return; }
+    homeSchedule(0);
   }
   function maybeReload() {
     // Only as a userscript (Tampermonkey restarts it after the reload), never on cart/checkout,
@@ -2120,7 +2687,11 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { catchUp('tab was in the background'); render(); } });
   document.addEventListener('resume', () => catchUp('Chrome had frozen the tab'));
   addEventListener('pageshow', (e) => { if (e.persisted) catchUp('page was restored from the back/forward cache'); });
-  addEventListener('online', () => { if (status.offline && !stopped) { blockedStreak = 0; setNote('Connection is back; checking now.', 2); schedule(0, { full: true }); } });
+  addEventListener('online', () => {
+    if (stopped) return;
+    if (homeLast?.outcome === 'offline' && !homeRunning && homeTimer && windowAt()) homeSchedule(0);
+    if (status.offline) { blockedStreak = 0; setNote('Connection is back; checking now.', 2); schedule(0, { full: true }); }
+  });
   ['pointerdown', 'keydown', 'scroll'].forEach((ev) => addEventListener(ev, () => {
     lastInput = Date.now();
     if (audio?.state === 'suspended') audio.resume().catch(() => {});    // sound was blocked until now
