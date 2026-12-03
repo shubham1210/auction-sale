@@ -21,8 +21,9 @@
 // The panel:
 //   Matches        watched products in stock. "Buy now" puts the item in your cart and opens checkout
 //                  in a new tab, so this tab keeps watching. Clicking a desktop alert does the same.
-//                  Type keywords above the list ("air fryer, dyson -case") to watch for them too: each
+//                  Type keywords above the list ("air fryer, dyson -refurbished") to watch for them too: each
 //                  is searched for in every full check, and every new listing is checked against it.
+//                  Covers, cases, protectors and the like are skipped unless the keyword names one ("iphone case").
 //                  What's already in stock when you add one shows without an alert. 🛒 on a keyword
 //                  turns auto-cart on for it (off by default). Built-in watches can be paused there.
 //   New listings   every listing the watcher sees arrive that is still in stock, newest at the top.
@@ -83,6 +84,18 @@
     'for moto', 'for motorola', 'for tab',
     'remote', 'mug', 'lamp', 'projector', 'night light',
     'private label', 'private lable', 'praivet lable',   // the shop's unbranded goods, never a real device
+  ];
+
+  // Keywords typed in the Matches tab skip listings for accessories of a product rather than the product:
+  // "Back Cover for Samsung Galaxy", "AC Remote Compatible with Samsung". Shorter than ACCESSORY_WORDS, whose
+  // charger, remote, stand, lamp… are right for phones but would hide real goods ("Split AC with Remote").
+  // Typing one of these words in the keyword ("iphone case") turns the skipping off for that keyword.
+  const KEYWORD_SKIP = [
+    'case', 'cover', 'back cover', 'flip cover', 'bumper', 'skin', 'sticker', 'pouch', 'sleeve',
+    'tempered glass', 'screen guard', 'screen protector', 'protector', 'lens protector',
+    'compatible', 'compatible with', 'replacement', 'spare', 'housing', 'dummy', 'empty box',
+    'for iphone', 'for apple', 'for ipad', 'for samsung', 'for galaxy', 'for oneplus', 'for one plus',
+    'for moto', 'for motorola', 'for tab', 'for redmi', 'for vivo', 'for oppo', 'for realme', 'for pixel',
   ];
 
   const WATCHLIST = [
@@ -271,6 +284,19 @@
       else if (tok.length > 1 || /\d/.test(tok)) words.push(tok);
     }
     return words.length ? { label, key: [...words, ...not.map((w) => '-' + w)].join(' '), words, not } : null;
+  }
+
+  // The watch rule for a keyword: its words, your "-word" exclusions and, unless the keyword itself names an
+  // accessory, the accessory words (KEYWORD_SKIP). The id depends only on what you typed, so it never changes.
+  function keywordRule(text) {
+    const p = parseKeyword(text);
+    if (!p) return null;
+    const typed = p.words.join(' ');
+    const accessories = KEYWORD_SKIP.some((w) => hasWord(typed, w, true));
+    return {
+      id: 'kw:' + p.key, label: p.label, type: 'words', words: p.words, not: p.not, skipsAccessories: !accessories,
+      exclude: accessories ? p.not : [...p.not, ...KEYWORD_SKIP], search: [typed],
+    };
   }
 
   // The Condition box in New listings. "good, superb" keeps listings whose condition mentions either;
@@ -591,7 +617,7 @@
   if (typeof window === 'undefined') {
     module.exports = {
       parseSpecs, evaluate, feedArrivals, conditionOf, finderSnapshot, WATCHLIST, SETTINGS, MATCHERS, windowAt, nextWindowStart,
-      parseKeyword, condTerms, condMatches, isPrivateLabel, asProduct, readHomePage, trimHomePage,
+      parseKeyword, keywordRule, KEYWORD_SKIP, condTerms, condMatches, isPrivateLabel, asProduct, readHomePage, trimHomePage,
     };
     return;
   }
@@ -653,11 +679,8 @@
   let watching = readWatch();
   function changeWatch(fn) { const w = readWatch(); fn(w); store(WATCH_KEY, w); watching = w; }
   function kwRule(k) {
-    const p = parseKeyword(k.q);
-    return p && {
-      id: 'kw:' + p.key, label: p.label, type: 'words', words: p.words, exclude: p.not, search: [p.words.join(' ')],
-      autoCart: !!k.cart, kw: true, ready: !!k.ready,
-    };
+    const r = keywordRule(k.q);
+    return r && { ...r, autoCart: !!k.cart, kw: true, ready: !!k.ready };
   }
   const onCartPage = /^\/(cart|checkout)(\/|$)/.test(location.pathname);
   let minimized = !!prefs.min || onCartPage;    // on cart/checkout, start small so the order form stays visible
@@ -2325,7 +2348,7 @@
       return `<span class="chip${off ? ' off' : ''}"><button class="lbl" type="button" data-a="rule-pause" data-id="${esc(r.id)}" aria-pressed="${!off}"`
         + ` title="${off ? 'Paused. Click to watch for it again.' : 'Built into the script. Click to pause it.'}">${esc(r.label)}${off ? '' : num(n(r))}</button></span>`;
     }).concat(watching.kw.map(kwRule).filter(Boolean).map((r) => {
-      const what = `Listings whose name has words starting with ${r.words.map((w) => `"${w}"`).join(' and ')}${r.words.length > 1 ? ` (or "${r.words.join('')}")` : ''}${r.exclude.length ? `, unless it has ${r.exclude.map((w) => `"${w}"`).join(' or ')}` : ''}.`;
+      const what = `Listings whose name has words starting with ${r.words.map((w) => `"${w}"`).join(' and ')}${r.words.length > 1 ? ` (or "${r.words.join('')}")` : ''}${r.not.length ? `, unless it has ${r.not.map((w) => `"${w}"`).join(' or ')}` : ''}.${r.skipsAccessories ? ' Covers, cases, protectors and other accessories are skipped; type one of those words in the keyword to include them.' : ''}`;
       return `<span class="chip kw"><span class="lbl" title="${esc(what)}">${esc(r.label)}${r.ready ? num(n(r)) : ' <span class="n">searching…</span>'}</span>`
         + (cartOn ? `<button class="cartb" type="button" data-a="kw-cart" data-id="${esc(r.id)}" aria-pressed="${r.autoCart}" aria-label="Auto-add to cart"`
           + ` title="${r.autoCart ? 'New matches go into your cart automatically. Click to stop.' : 'Click to put new matches into your cart automatically.'}">🛒</button>` : '')

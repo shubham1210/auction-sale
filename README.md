@@ -30,12 +30,13 @@ In the console of the shop tab:
 - `await BFA.saveHome()` downloads the page as the server sends it, trimmed of your name, cart and security codes, as `home-raw-<time>.html` (the test page `tests/fixtures/home-raw.html`). Open it and check before sharing it.
 - `BFA.home()` shows the last reads; `BFA.homeInterval(8)` sets the box.
 
-The reader is checked offline with `node tests/read-home-page.test.js` (Node 18 or later, nothing to install).
+The reader is checked offline with `node tests/read-home-page.test.js`, and keyword matching with `node tests/keywords.test.js` (Node 18 or later, nothing to install).
 
 ## Watching for keywords
 
 Type what you're after in the box above the **Matches** list, for example `air fryer`, and click **Watch**. Separate several keywords with commas (`air fryer, dyson`). A listing matches when its name or brand has a word starting with each word you typed; several words also match written as one, so `air fryer` finds "Airfryer". A word in the middle of another doesn't count: `fryer` doesn't find "Airfryer". Put `-` before a word to skip listings that have it: `samsung -cover -case -glass`.
 
+- Accessories are skipped: a keyword doesn't match covers, cases, screen protectors, tempered glass, "compatible with" parts, replacement parts or listings "for iPhone / Samsung / Moto…", so `samsung` finds Samsung products, not Samsung covers. Put one of those words in the keyword to watch for accessories instead, for example `iphone case`. Add `-private` to skip the shop's Private Label goods too.
 - The watcher searches the shop for a new keyword straight away and again in every full check. It also checks every new listing against it.
 - Matches and New listings come from the same checks. Every check (every 10 seconds) reads the newest listings, and both tabs update from it. Every full check (every 10 minutes, on **Check now**, and when you add a keyword) also runs each watch's search and checks the watches against everything New listings keeps. The watcher asks the shop for the matching listings by ID, so their stock is up to date; sold ones leave both tabs. A listing tagged **Match:** in New listings is always one that Matches lists.
 - What's already in stock when you add a keyword shows under Matches without an alert. Listings that turn up after that alert you like any other match.
