@@ -55,6 +55,8 @@ Type what you're after in the box above the **Matches** list, for example `air f
 
 The panel remembers these filters. When nothing matches, **Clear filters** resets them.
 
+**Clear list** empties New listings (click it twice: the first click arms it for 4 seconds). Matches aren't touched. Within a few seconds the list starts again with an **Already listed** group (what the home page and the newest listings show at that moment), and only real arrivals appear above it. `BFA.clearFeed()` in the console does the same.
+
 ## Put it on GitHub Pages
 
 1. Create a new repository on GitHub, for example `clearance-finder`. On a free GitHub account it must be **public** for Pages to work; the page only contains public product data.

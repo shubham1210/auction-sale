@@ -1742,6 +1742,7 @@
   .btn.primary:hover{filter:brightness(1.1)}
   .btn.big{font-size:15px;padding:9px 16px}
   .btn.sm{font-size:13px;padding:5px 10px}
+  .btn.armed{color:#fff;background:var(--accent);border-color:var(--accent)}
   :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .alerts{display:flex;align-items:center;gap:10px;padding:8px 14px;font-size:13px;color:var(--muted);border-bottom:1px solid var(--line)}
   .alerts .msg{flex:1}
@@ -1921,6 +1922,8 @@
             <option value="pl">Private label</option>
             <option value="other">Other brands</option>
           </select>
+          <button class="btn sm clearfeed" data-a="clear-feed" type="button"
+            title="Empty New listings (Matches stay). Click twice: once to arm, again to clear.">Clear list</button>
           <span class="shown"></span>
         </div>
       </div>
@@ -1976,7 +1979,7 @@
       tabs: [...root.querySelectorAll('.tab')], matches: $('[data-list="matches"]'), feed: $('[data-list="feed"]'),
       jump: $('.jump'), bigBtn: $('[data-a="big"]'), minBtn: $('[data-a="min"]'),
       tools: $('.tools'), q: $('.tools .q'), sort: $('.tools .sort'), shown: $('.shown'),
-      condq: $('.tools .condq'), conds: $('#bfa-conds'), pics: $('.tools .pics'), brand: $('.tools .brand'),
+      condq: $('.tools .condq'), conds: $('#bfa-conds'), pics: $('.tools .pics'), brand: $('.tools .brand'), clearBtn: $('.tools .clearfeed'),
       watch: $('.watch'), addkw: $('.addkw'), kw: $('.addkw .kw'), chips: $('.chips'), store: $('[data-list="store"]'),
     };
     storeFrame = null; storeStage = '';
@@ -2041,6 +2044,7 @@
       case 'kw-cart': changeWatch((w) => { const k = w.kw.find((x) => kwRule(x)?.id === el.dataset.id); if (k) k.cart = !k.cart; }); render(); break;
       case 'rule-pause': pauseRule(el.dataset.id); break;
       case 'clear-filters': clearFeedFilters(); break;
+      case 'clear-feed': clearFeedClick(); break;
     }
   }
 
@@ -2090,6 +2094,28 @@
     feedQuery = ''; prefs.feedCondQ = ''; prefs.feedPics = ''; prefs.feedBrand = ''; savePrefs();
     ui.q.value = ''; ui.condq.value = ''; ui.pics.value = ''; ui.brand.value = '';
     feedFromTop();
+  }
+  // Empty New listings (the "Clear list" button and BFA.clearFeed()). Matches are left as they are. The
+  // next listings check and the next home-page read are each a starting point again, as when the page
+  // opened (whichever answers first), so what's already listed goes under "Already listed" instead of
+  // coming back as new. Other tabs get the empty list through the storage event.
+  function clearFeed() {
+    view.feed = []; apiFed = false; homeStarted = false; saveView(); sendLive();
+    if (ui) feedFromTop();
+    render();
+  }
+  // Two clicks, so a stray click doesn't wipe the day's listings: the first arms the button for 4 s.
+  let clearArmed = 0, clearDisarm = null;
+  function clearFeedClick() {
+    clearTimeout(clearDisarm);
+    if (Date.now() - clearArmed > 4000) {
+      clearArmed = Date.now();
+      ui.clearBtn.textContent = 'Click again to clear'; ui.clearBtn.classList.add('armed');
+      clearDisarm = setTimeout(() => { clearArmed = 0; if (ui) { ui.clearBtn.textContent = 'Clear list'; ui.clearBtn.classList.remove('armed'); } }, 4000);
+      return;
+    }
+    clearArmed = 0; ui.clearBtn.textContent = 'Clear list'; ui.clearBtn.classList.remove('armed');
+    clearFeed();
   }
   const findItem = (id) => view.matches.find((m) => String(m.id) === id) || view.feed.find((f) => String(f.id) === id);
 
@@ -2589,7 +2615,7 @@
     // from: which check first found it (home page, listings check, or before 2.9); already listed: there when watching started.
     feed: () => view.feed.map((f) => ({ seen: new Date(f.t).toLocaleString(), from: SOURCE_NAME[f.src] || 'before 2.9', alreadyListed: !!f.base, name: f.name, condition: f.cond || '', price: f.price, inStock: f.inStock, match: f.match || '', link: f.link })),
     /** Empty the "New listings" screen; the next check starts it again from what's listed then. */
-    clearFeed() { view.feed = []; apiFed = false; saveView(); render(); },
+    clearFeed,
     scanNow: () => { homeNow(); return tick({ full: true }); },
     /** Open the Clearance finder page (SETTINGS.finderUrl) in a tab of its own. */
     finder: openFinder,
@@ -2804,7 +2830,10 @@
   addEventListener('storage', (e) => {
     if (stopped || !e.newValue) return;
     try {
-      if (e.key === VIEW) { view = { matches: [], feed: [], ...JSON.parse(e.newValue) }; viewJson = e.newValue; sendLive(); }
+      if (e.key === VIEW) {
+        view = { matches: [], feed: [], ...JSON.parse(e.newValue) }; viewJson = e.newValue; sendLive();
+        if (!view.feed.length) apiFed = homeStarted = false;    // emptied in another tab: the next checks here start it again too
+      }
       else if (e.key === STORE) Object.assign(state.carted, JSON.parse(e.newValue).carted);
       else if (e.key === WATCH_KEY) {
         // A keyword added (or a watch resumed) in another tab: the checking tab searches for it now.
