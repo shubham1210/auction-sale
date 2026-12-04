@@ -72,6 +72,7 @@ This is held in memory for the checking tab, next to the existing quick/full-che
 | `homeTimeoutSec` | `15` | Time limit for one home-page read (FR-004). |
 | `homeStaleSec` | `60` | A copy older than this counts as out of date (FR-006). |
 | `homeStyles` | `['you', 'fresh', 'plain']` | The order request styles are tried in. It can be changed after the peak probe (quickstart step 2). |
+| `homeParallel` | `1` | Home-page reads allowed out at once (1–3), the panel's "… at a time" (`state.homePar`). Starts are spread over the delay: every `homeIntervalSec / homeParallel` seconds. One at a time while backing off after a refusal. |
 
 ## 5. Listing (existing `view.feed` / `view.matches` entries) — additions
 

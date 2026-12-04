@@ -18,6 +18,10 @@ It goes in `.status .controls .pace`, directly after the existing "Check every �
 - **Saving**: kept in `state.homeSec` only when it differs from the default.
 - **Other boxes**: "Check every … sec" keeps controlling the quick check only (FR-002).
 
+### 1.1b "… at a time" (FR-003)
+
+Right after the Home page box: `<label class="every"><select data-f="homepar">1 2 3</select> at a time</label>`. 1 by default; saved in `state.homePar` only when it differs. With more than 1 the title reads `Watching · home page every 2.5 sec (2 at a time) · listings every 10 sec`, and while reads are out the home part ends `· reading…` or `· 2 reads out`, after the last answer. Console: `BFA.homeParallel(n)`.
+
 ### 1.2 Status line (FR-024)
 
 The existing title and sub-line stay. The title becomes:

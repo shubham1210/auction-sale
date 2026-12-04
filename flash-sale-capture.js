@@ -181,6 +181,8 @@
     // answers faster than the listings requests at busy times, so it is read on its own pace too.
     homeIntervalSec: 5,     // seconds between home-page reads; change it in the panel ("Home page every … sec")
     homeTimeoutSec: 15,     // give up on a home-page read after this long
+    homeParallel: 1,        // home-page reads allowed out at once (1–3; the panel's "… at a time"). With 2, a read
+                            // starts every half of the Home page delay, so a slow answer doesn't hold up the next.
     homeStaleSec: 60,       // a home-page copy older than this counts as out of date
     homeStyles: ['you', 'fresh', 'plain'],   // the order to try ways of reading the home page; see BFA.probeHome()
     reloadEveryHours: 4,    // Tampermonkey only: reload the idle watcher tab this often to refresh login and the site's checks
@@ -1078,11 +1080,17 @@
   // Its own loop beside the listings checks, with its own timer, "reading" flag and back-off, so a slow
   // listings request never holds up the deals and the other way round (research R6). It shares the watch
   // hours, the one-checking-tab lock and "Check now". Paced from the start of one read to the start of the
-  // next; never two reads at once. Deals of the Day are handled before the page's other sections.
-  const MIN_HOME_SEC = 5;
+  // next. "… at a time" (1 by default, 3 at most) lets that many reads be out at once, their starts spread
+  // evenly over the Home page delay; after a refusal it is one at a time until the shop answers normally.
+  // Deals of the Day are handled before the page's other sections.
+  const MIN_HOME_SEC = 5, MAX_HOME_PAR = 3;
   const DEFAULT_HOME_SEC = Math.min(3600, Math.max(MIN_HOME_SEC, Math.round(SETTINGS.homeIntervalSec) || MIN_HOME_SEC));
   if ('homeSec' in state && !(state.homeSec >= MIN_HOME_SEC && state.homeSec <= 3600)) { delete state.homeSec; save(); }
-  let homeTimer = null, homeNextAt = null, homeRunning = false, homeStarted = false, homeProbing = false, homeLastStart = 0;
+  const DEFAULT_HOME_PAR = Math.min(MAX_HOME_PAR, Math.max(1, Math.round(SETTINGS.homeParallel) || 1));
+  if ('homePar' in state && !(state.homePar >= 1 && state.homePar <= MAX_HOME_PAR)) { delete state.homePar; save(); }
+  let homeTimer = null, homeNextAt = null, homeInFlight = 0, homeDue = false, homeStarted = false, homeProbing = false, homeLastStart = 0;
+  let homeNewest = 0;                    // start of the newest read that reached the lists (answers can arrive out of order)
+  let homeOkAt = 0, homeBadAt = 0;       // starts of the newest good and the newest refused read: an older answer can't undo a newer one
   let homeStreak = 0, homeSlowStreak = 0, homeLast = null;
   let homeProducts = [];                 // what the last good read took from the page (BFA.homeProducts())
   const SOURCE_NAME = { home: 'home page', api: 'listings check' };
@@ -1097,41 +1105,45 @@
     ? Math.max(homeIntervalMs(), Math.min(SETTINGS.maxBackoffMin * 60000, 60000, homeIntervalMs() * 2 ** homeStreak))
     : homeIntervalMs());
   const homeStyle = () => (SETTINGS.homeStyles.includes(state.homeStyle) ? state.homeStyle : SETTINGS.homeStyles[0]) || 'you';
+  const homePar = () => (homeStreak ? 1 : state.homePar || DEFAULT_HOME_PAR);
+  // Time from one start to the next: the delay shared out among the reads allowed at once.
+  const homeGap = () => (homeStreak ? homeDelay() : homeIntervalMs() / homePar());
+  // Don't run past the end of watch hours.
+  function homeWait(ms) {
+    const w = windowAt();
+    if (w?.end && Date.now() + ms > w.end.getTime()) {
+      const after = new Date(w.end.getTime() + 1000);
+      return windowAt(after) ? after - Date.now() : nextWindowStart(after) - Date.now() + 1000;
+    }
+    return ms;
+  }
 
   function homeSchedule(ms, { force = false } = {}) {
     if (stopped) return;
     clearTimeout(homeTimer);
     homeNextAt = Date.now() + ms;
-    homeTimer = setTimeout(async () => {
+    homeTimer = setTimeout(() => {
       if (!force && !windowAt()) { homeSleepUntilWindow(); return; }
-      const started = Date.now();
-      try { await homeTick(); } finally {
-        if (!stopped) {
-          // A read that ran past its due time: the next starts as soon as it ended.
-          let wait = Math.max(250, homeDelay() - (Date.now() - started));
-          const w = windowAt();
-          if (w?.end && Date.now() + wait > w.end.getTime()) {          // don't run past the end of watch hours
-            const after = new Date(w.end.getTime() + 1000);
-            wait = windowAt(after) ? after - Date.now() : nextWindowStart(after) - Date.now() + 1000;
-          }
-          homeSchedule(Math.max(250, wait)); render();
-        }
-      }
+      // As many out as allowed: this start waits for one of them to end, then goes at once.
+      if (homeInFlight >= homePar() || homeProbing) { homeDue = true; return; }
+      homeTick();                                 // not awaited: the next start doesn't wait for this answer
+      if (!stopped) homeSchedule(Math.max(250, homeWait(homeGap())));
     }, ms);
   }
   function homeSleepUntilWindow() { homeSchedule(Math.max(1000, nextWindowStart() - Date.now() + 1000)); }
   // "Check now": a read straight away (even outside watch hours), but never sooner than 5 s after the last one started.
   function homeNow() {
-    if (stopped || homeRunning) return;
-    homeSchedule(Math.max(0, homeLastStart + MIN_HOME_SEC * 1000 - Date.now()), { force: true });
+    if (stopped) return;
+    if (homeInFlight >= homePar()) { homeDue = true; return; }
+    homeSchedule(Math.max(0, homeLastStart + Math.min(homeGap(), MIN_HOME_SEC * 1000) - Date.now()), { force: true });
   }
 
   async function homeTick() {
-    if (homeRunning || homeProbing || stopped) return;
+    if (homeInFlight >= homePar() || homeProbing || stopped) return;
     if (!haveLock()) { status.standby = true; render(); return; }
     status.standby = false;
-    homeRunning = true;
-    homeLastStart = Date.now();
+    homeInFlight++;
+    const started = homeLastStart = Date.now(), streak = homeStreak;
     render();
     try {
       const r = await homeFetch(homeStyle());
@@ -1139,7 +1151,12 @@
     } catch (e) {
       console.warn('[BFA watcher] home-page read failed:', e);
     } finally {
-      homeRunning = false;
+      homeInFlight--;
+      if (!stopped && homeTimer) {
+        // Refused, or answering again after refusals: the next start follows the new pace from this one.
+        if (homeStreak !== streak) { if (started === homeLastStart) { homeDue = false; homeSchedule(Math.max(250, homeWait(started + homeGap() - Date.now()))); } }
+        else if (homeDue) { homeDue = false; homeSchedule(0); }      // a start was waiting for this one to end
+      }
       render();
     }
   }
@@ -1162,19 +1179,25 @@
     else if (!page || page.kind !== 'home') { read.outcome = 'notShop'; read.why = page?.why || `HTTP ${st}`; }
     else if (!page.sections.some((s) => s.key === 'deals')) read.outcome = 'noDeals';
     const o = read.outcome;
-    if (o === 'refused' || o === 'notShop') {
+    if ((o === 'refused' || o === 'notShop') && (test || read.started >= homeOkAt)) {
       homeStreak++;
+      homeBadAt = Math.max(homeBadAt, read.started);
       // Try the next way of asking (as the listings requests do), and stay with whichever works.
       const i = SETTINGS.homeStyles.indexOf(homeStyle());
-      if (!test && i >= 0 && i + 1 < SETTINGS.homeStyles.length) {
+      if (!test && read.style === homeStyle() && i >= 0 && i + 1 < SETTINGS.homeStyles.length) {
         state.homeStyle = SETTINGS.homeStyles[i + 1]; save();
         console.info(`[BFA watcher] home page: switched to read style ${state.homeStyle} (${o}: ${read.why})`);
       }
-    } else if (o === 'ok' || o === 'noDeals') { homeStreak = 0; homeSlowStreak = 0; }
-    else if (o === 'slow') homeSlowStreak++;
-    if (o === 'ok' && !test) homeFreshness(read, Number(h.age) || 0);
+    } else if ((o === 'ok' || o === 'noDeals') && (test || read.started >= homeBadAt)) {
+      homeStreak = 0; homeSlowStreak = 0; homeOkAt = Math.max(homeOkAt, read.started);
+    } else if (o === 'slow' && read.started >= homeOkAt) homeSlowStreak++;
+    // An answer older than one already used (several reads out at once) only adds listings that aren't
+    // here yet; it can't undo the newer answer's stock or prices.
+    const older = !test && read.started < homeNewest;
+    if (o === 'ok' && !test && !older) homeFreshness(read, Number(h.age) || 0);
     if (o === 'ok' || o === 'noDeals') {
-      const res = homeIngest(page, read.started, { stale: read.stale, test });
+      if (!test && !older) homeNewest = read.started;
+      const res = homeIngest(page, read.started, { stale: read.stale || older, test });
       read.added = res.added; read.addedDeals = res.deals; read.baseline = res.baseline;
       const titles = Object.fromEntries(page.sections.map((x) => [x.key, x.title]));
       homeProducts = [...page.deals, ...page.others].map((p) => ({
@@ -1185,7 +1208,7 @@
       if (o === 'noDeals' && !notedNoDeals) { notedNoDeals = true; noDealsNoteUntil = Date.now() + 10 * 60000; }
     }
     if (o !== 'ok' && o !== 'noDeals') console.warn(`[BFA watcher] home page ${o}: ${read.why}`);
-    homeLast = read;
+    if (!homeLast || read.started >= homeLast.started || test) homeLast = read;
     homeRecent.push(read);
     if (homeRecent.length > 60) homeRecent.shift();
     return read;
@@ -1854,7 +1877,8 @@
               title="Seconds between checks (${MIN_INTERVAL_SEC} at the fastest). Empty it for the default, ${DEFAULT_INTERVAL_SEC}."> sec</label>
             <label class="every">Home page every <input data-f="home" type="number" min="${MIN_HOME_SEC}" max="3600" step="1" inputmode="numeric"
               title="Seconds between reads of the shop's home page (${MIN_HOME_SEC} at the fastest). Empty it for the default, ${DEFAULT_HOME_SEC}."> sec</label>
-            <label class="every">Read <select title="Listings asked for per request. Fewer come back faster when the shop is busy; a burst of new listings is read page after page.">${PAGE_SIZES.map((n) => `<option value="${n}">${n}</option>`).join('')}</select> per request</label>
+            <label class="every"><select data-f="homepar" title="Home-page reads allowed out at once. With 2, a read starts every half of the Home page delay, so a slow answer doesn't hold up the next. More reads put more load on the shop and make its security check likelier.">${Array.from({ length: MAX_HOME_PAR }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('')}</select> at a time</label>
+            <label class="every">Read <select data-f="per" title="Listings asked for per request. Fewer come back faster when the shop is busy; a burst of new listings is read page after page.">${PAGE_SIZES.map((n) => `<option value="${n}">${n}</option>`).join('')}</select> per request</label>
           </div>
           <button class="btn" data-a="scan" type="button">Check now</button>
           <a class="btn" href="/checkout/" target="_blank" rel="noopener">Checkout</a>
@@ -1946,8 +1970,8 @@
     root.innerHTML = `<style>${css}</style>${PANEL_HTML}`;
     const $ = (s) => root.querySelector(s);
     ui = {
-      panel: $('.panel'), dot: $('.dot'), sum: $('.sum'), state: $('.state'), sub: $('.sub'), sec: $('.every input'), per: $('.every select'),
-      homeSec: $('.every input[data-f="home"]'),
+      panel: $('.panel'), dot: $('.dot'), sum: $('.sum'), state: $('.state'), sub: $('.sub'), sec: $('.every input'), per: $('.every select[data-f="per"]'),
+      homeSec: $('.every input[data-f="home"]'), homePar: $('.every select[data-f="homepar"]'),
       alerts: $('.alerts'), alertsMsg: $('.alerts .msg'), alertsBtn: $('.alerts .btn'), note: $('.note'),
       tabs: [...root.querySelectorAll('.tab')], matches: $('[data-list="matches"]'), feed: $('[data-list="feed"]'),
       jump: $('.jump'), bigBtn: $('[data-a="big"]'), minBtn: $('[data-a="min"]'),
@@ -1972,6 +1996,8 @@
     ui.homeSec.value = state.homeSec || DEFAULT_HOME_SEC;
     ui.homeSec.addEventListener('change', () => setHomeSec(ui.homeSec.value));
     ui.homeSec.addEventListener('keydown', (e) => { if (e.key === 'Enter') ui.homeSec.blur(); });
+    ui.homePar.value = String(state.homePar || DEFAULT_HOME_PAR);
+    ui.homePar.addEventListener('change', () => setHomePar(ui.homePar.value));
     ui.per.value = String(pageSize());
     ui.per.addEventListener('change', () => setPageSize(ui.per.value));
     let typing = 0, typingCond = 0, raf = 0;
@@ -2097,7 +2123,24 @@
       clearTimeout(homeFlash);
       homeFlash = setTimeout(() => ui?.homeSec.classList.remove('ok'), 1500);
     }
-    if (!homeRunning && !homeProbing && !stopped && homeTimer && windowAt()) homeSchedule(Math.max(1000, homeDelay() - (Date.now() - homeLastStart)));
+    if (!homeProbing && !stopped && homeTimer && windowAt()) homeSchedule(Math.max(250, homeLastStart + homeGap() - Date.now()));
+    render();
+  }
+
+  // The "… at a time" box: how many home-page reads may be out at once.
+  let parFlash = null;
+  function setHomePar(raw) {
+    const n = Math.round(Number(raw));
+    if (!(n >= 1 && n <= MAX_HOME_PAR)) return;
+    if (n === DEFAULT_HOME_PAR) delete state.homePar; else state.homePar = n;
+    save();
+    if (ui) {
+      ui.homePar.value = String(n);
+      ui.homePar.classList.add('ok');
+      clearTimeout(parFlash);
+      parFlash = setTimeout(() => ui?.homePar.classList.remove('ok'), 1500);
+    }
+    if (!homeProbing && !stopped && homeTimer && windowAt()) homeSchedule(Math.max(250, homeLastStart + homeGap() - Date.now()));
     render();
   }
 
@@ -2175,7 +2218,7 @@
     if (status.standby) {
       tone = 'idle'; title = 'Standing by';
       sub = 'Another buyfromauction.in tab is doing the checks; this one shows the same results.';
-    } else if (!win && !running && !homeRunning) {
+    } else if (!win && !running && !homeInFlight) {
       tone = 'idle'; title = `Asleep until ${new Date(nextAt || nextWindowStart()).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
       sub = `Watch hours are ${hoursSummary()}. "Check now" still works.`;
     } else if (status.offline && status.slow && !running) {
@@ -2189,7 +2232,7 @@
       sub = withHome(`It answered HTTP 403. Trying again ${next}. BFA.probe() in the console shows what it allows.`);
     } else {
       if (homeFailing()) tone = 'warn';
-      title = `Watching · home page every ${homeIntervalMs() / 1000} sec · listings every ${SETTINGS.intervalSec} sec`;
+      title = `Watching · home page every ${+(homeGap() / 1000).toFixed(1)} sec${homePar() > 1 ? ` (${homePar()} at a time)` : ''} · listings every ${SETTINGS.intervalSec} sec`;
       sub = withHome(`${running ? 'Checking now…' : `Next check ${next}`}${status.last ? ` · ${lastCheckTxt()}` : ''}`);
     }
     ui.dot.className = `dot ${tone}${running ? ' busy' : ''}`;
@@ -2209,9 +2252,14 @@
   }
   // The home-page part of the status line (contracts/watcher-interfaces.md §1.2).
   function homeTxt() {
-    if (homeRunning) return 'Home page: reading…';
     const r = homeLast;
-    if (!r || status.standby) return '';
+    if (status.standby) return '';
+    if (!r) return homeInFlight ? 'Home page: reading…' : '';
+    // The last answer stays in view while the next read is out, so a slow or refused one can be seen.
+    const t = homeResultTxt(r);
+    return homeInFlight ? `${t} · ${homeInFlight > 1 ? `${homeInFlight} reads out` : 'reading…'}` : t;
+  }
+  function homeResultTxt(r) {
     const next = homeNextAt ? untilTxt(homeNextAt) : 'soon';
     switch (r.outcome) {
       case 'slow': return homeSlowStreak >= 3 ? `Home page slow: ${r.why}` : `Home page: ${r.why}; next read ${next}`;
@@ -2549,8 +2597,10 @@
     interval(sec) { if (sec !== undefined) setIntervalSec(sec); return SETTINGS.intervalSec; },
     /** Read or change the seconds between home-page reads, e.g. BFA.homeInterval(8). */
     homeInterval(sec) { if (sec !== undefined) setHomeSec(sec); return homeIntervalMs() / 1000; },
+    /** Read or change how many home-page reads may be out at once (1–3), e.g. BFA.homeParallel(2). */
+    homeParallel(n) { if (n !== undefined) setHomePar(n); return state.homePar || DEFAULT_HOME_PAR; },
     /** The home-page check: request style, next read, back-off, the last read and the last 60. */
-    home: () => ({ style: homeStyle(), next: homeNextAt, running: homeRunning, streak: homeStreak, last: homeLast, recent: [...homeRecent] }),
+    home: () => ({ style: homeStyle(), next: homeNextAt, running: homeInFlight > 0, inFlight: homeInFlight, atATime: homePar(), everySec: homeGap() / 1000, streak: homeStreak, last: homeLast, recent: [...homeRecent] }),
     /** Every product the last home-page read took from the page, section by section (Deals of the Day first). */
     homeProducts() {
       if (!homeProducts.length) { console.info('[BFA watcher] no home-page read has reached the lists yet'); return []; }
@@ -2565,7 +2615,7 @@
     async probeHome({ rounds = 3 } = {}) {
       homeProbing = true;
       try {
-        while (homeRunning) await sleep(200);
+        while (homeInFlight) await sleep(200);
         const rows = [];
         let last = 0;
         for (const style of SETTINGS.homeStyles) {
@@ -2599,7 +2649,10 @@
           return { style, homePages: `${good.length} of ${mine.length}`, medianMs: median(good.map((x) => x.ms)), maxAgeSec: good.length ? Math.max(...good.map((x) => Number(x.ageSec) || 0)) : '' };
         }));
         return rows;
-      } finally { homeProbing = false; }
+      } finally {
+        homeProbing = false;
+        if (homeDue && !stopped) { homeDue = false; homeSchedule(0); }     // a read fell due during the probe
+      }
     },
     /** Download the home page as the server sends it, trimmed of your name, cart and security codes:
      *  the test page tests/fixtures/home-raw.html. */
@@ -2624,7 +2677,7 @@
       if (!haveLock()) { console.info('[BFA watcher] testHome runs only in the tab doing the checks (this one is standing by).'); return null; }
       const page = readHomePage(String(html ?? ''));
       const read = takeHomeRead({ t0: Date.now(), ms: 0, ttfbMs: 0, style: 'test', status: 200, headers: {} }, page, { test: true });
-      if (homeTimer && !homeRunning && !homeProbing) homeSchedule(homeDelay());     // a refusal backs off like a real one
+      if (homeTimer && !homeProbing) homeSchedule(Math.max(250, homeGap()));       // a refusal backs off like a real one
       render();
       return read;
     },
@@ -2718,8 +2771,8 @@
   // The home-page loop on its own: a read long overdue (a frozen or sleeping tab) runs at once.
   function homeCatchUp() {
     if (stopped || !homeTimer || homeProbing) return;
-    if (homeRunning && Date.now() - homeLastStart > Math.max(60000, SETTINGS.homeTimeoutSec * 4000)) homeRunning = false;   // never finished
-    if (homeRunning || !homeNextAt || Date.now() - homeNextAt < Math.max(60000, homeIntervalMs() * 3)) return;
+    if (homeInFlight && Date.now() - homeLastStart > Math.max(60000, SETTINGS.homeTimeoutSec * 4000)) homeInFlight = 0;   // never finished
+    if (homeInFlight || !homeNextAt || Date.now() - homeNextAt < Math.max(60000, homeIntervalMs() * 3)) return;
     if (!windowAt()) { homeSleepUntilWindow(); return; }
     homeSchedule(0);
   }
@@ -2740,7 +2793,7 @@
   addEventListener('pageshow', (e) => { if (e.persisted) catchUp('page was restored from the back/forward cache'); });
   addEventListener('online', () => {
     if (stopped) return;
-    if (homeLast?.outcome === 'offline' && !homeRunning && homeTimer && windowAt()) homeSchedule(0);
+    if (homeLast?.outcome === 'offline' && !homeInFlight && homeTimer && windowAt()) homeSchedule(0);
     if (status.offline) { blockedStreak = 0; setNote('Connection is back; checking now.', 2); schedule(0, { full: true }); }
   });
   ['pointerdown', 'keydown', 'scroll'].forEach((ev) => addEventListener(ev, () => {

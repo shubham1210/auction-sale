@@ -21,6 +21,8 @@
 
 ### Session 2026-12-03
 
+- Q (after the first build): can several home-page reads run at once, to see how many the shop takes? → A: Yes, an "… at a time" choice of 1–3 beside the Home page box, 1 by default (FR-003, SC-007 changed).
+
 - Q: While the home page is answering normally during watch hours, should the watcher also keep running its current newest-listings check every 10 seconds? → A: Yes. It keeps running alongside the home-page check, and the user sets its delay manually in the panel's "Check every … sec" box, as today. The watcher never changes that delay on its own.
 - Q: Should you also be able to set how often the home page is read, from the panel, the same way you set the newest-listings check? → A: Yes. A "Home page every … sec" box goes next to "Check every … sec": 5 seconds by default, 5 seconds at the fastest, remembered by this browser.
 - Q: If the copy of the home page the watcher gets looks out of date, should deals from it still raise alerts and go into your cart? → A: Yes. They are treated like any new item today: shown with Buy now and View, alerted if they match a watch, and Buy now or the pop-up opens checkout with the item in the cart. Auto-cart follows today's rules, and the status line notes that the copy looks out of date.
@@ -103,7 +105,7 @@ The user can see from the status line whether the home-page check is working: wh
 
 - **FR-001**: During watch hours, the watcher MUST read the shop's home page at the delay set in a new "Home page every … sec" box, placed next to "Check every … sec". The delay is 5 seconds by default and 5 seconds at the fastest, remembered by this browser, and counted from the start of one read to the start of the next. A new delay applies from the next read.
 - **FR-002**: The "Check every … sec" box MUST keep setting the delay between regular quick checks exactly as today: 10 seconds by default, 5 seconds at the fastest, and remembered by this browser. The watcher MUST NOT change that delay on its own, including while the home page is working.
-- **FR-003**: The watcher MUST never have more than one home-page read in progress. When a read runs past the next due time, the next read starts as soon as the current one ends.
+- **FR-003**: The watcher MUST never have more home-page reads in progress than the "… at a time" choice next to the Home page box allows: 1 by default, 3 at most. With more than 1, the starts are spread evenly over the Home page delay (2 at a time and 5 s: a read every 2.5 s). When a read is due while that many are out, it starts as soon as one ends. After a refusal it is one at a time until the shop answers normally. An answer older than one already used MUST NOT undo that newer answer's stock or prices.
 - **FR-004**: Each home-page read MUST have a time limit shorter than the regular checks' 30 seconds. The default is 15 seconds, and it can be changed in the script's settings. A read that hits the limit is given up without affecting the panel.
 - **FR-005**: A home-page read MUST download only the page itself, not its pictures, styles or other files. The point is to keep the load on the shop no higher than one person refreshing the home page at the chosen delay.
 - **FR-006**: The watcher MUST use the copy of the home page the shop is currently serving. When it detects that the copy it gets is out of date (see Edge Cases), it MUST say so in the status line, and MUST still handle deals from that copy like any other (FR-011, FR-012).
@@ -163,7 +165,7 @@ The user can see from the status line whether the home-page check is working: wh
 - **SC-004**: Over a full watch session, no listing raises more than one alert or is auto-carted more than once, whichever source finds it.
 - **SC-005**: A user who knew the panel before the change finds no new tab, button or screen, and only one new box, "Home page every … sec". All current features pass the same checks they pass today.
 - **SC-006**: When the home page fails for 10 minutes in a row, through refusals, slowness or a changed layout, the panel keeps every listing it had, the regular checks keep running, and home-page reads resume on their own within one minute of the home page answering normally.
-- **SC-007**: The watcher never has two home-page reads running at once, and never starts reads more often than one every 5 seconds.
+- **SC-007**: The watcher never has more home-page reads running at once than the "… at a time" choice (1 by default, 3 at most), and never starts them more often than the Home page delay divided by that number (every 5 s at the defaults).
 
 ## Assumptions
 
