@@ -49,7 +49,7 @@ The stack is WordPress + WooCommerce + the WooCommerce Deals plugin behind Cloud
 
 **Constraints**:
 
-- **Shop load**: one home read in flight, at least 5 s from start to start, HTML only (FR-003, FR-005).
+- **Shop load**: 1–3 home reads in flight ("… at a time", 1 by default), starts at the Home page delay divided by that number (1 s at the fastest delay), HTML only (FR-003, FR-005). Refusal back-off doubles from at least 5 s.
 - **Time limit**: 15 s per read (FR-004).
 - **Independence**: the home loop must not be blocked by the quick/full check, nor block it (FR-017).
 - **Existing rules**: watch hours, one checking tab and "Check now" are shared (FR-018).

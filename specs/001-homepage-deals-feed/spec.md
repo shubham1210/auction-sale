@@ -19,6 +19,10 @@
 
 ## Clarifications
 
+### Session 2026-12-04
+
+- Q: Can "Check every" and "Home page every" go down to 1 second for busy moments? → A: Yes, both go down to 1 second (FR-001, FR-002 changed). After a refusal the wait still starts from 5 seconds and doubles, so a fast setting doesn't retry a refusing shop every few seconds.
+
 ### Session 2026-12-03
 
 - Q (after the first build): can several home-page reads run at once, to see how many the shop takes? → A: Yes, an "… at a time" choice of 1–3 beside the Home page box, 1 by default (FR-003, SC-007 changed).
@@ -103,8 +107,8 @@ The user can see from the status line whether the home-page check is working: wh
 
 **Reading the home page**
 
-- **FR-001**: During watch hours, the watcher MUST read the shop's home page at the delay set in a new "Home page every … sec" box, placed next to "Check every … sec". The delay is 5 seconds by default and 5 seconds at the fastest, remembered by this browser, and counted from the start of one read to the start of the next. A new delay applies from the next read.
-- **FR-002**: The "Check every … sec" box MUST keep setting the delay between regular quick checks exactly as today: 10 seconds by default, 5 seconds at the fastest, and remembered by this browser. The watcher MUST NOT change that delay on its own, including while the home page is working.
+- **FR-001**: During watch hours, the watcher MUST read the shop's home page at the delay set in a new "Home page every … sec" box, placed next to "Check every … sec". The delay is 5 seconds by default and 1 second at the fastest, remembered by this browser, and counted from the start of one read to the start of the next. A new delay applies from the next read.
+- **FR-002**: The "Check every … sec" box MUST keep setting the delay between regular quick checks exactly as today: 10 seconds by default, 1 second at the fastest, and remembered by this browser. The watcher MUST NOT change that delay on its own, including while the home page is working.
 - **FR-003**: The watcher MUST never have more home-page reads in progress than the "… at a time" choice next to the Home page box allows: 1 by default, 3 at most. With more than 1, the starts are spread evenly over the Home page delay (2 at a time and 5 s: a read every 2.5 s). When a read is due while that many are out, it starts as soon as one ends. After a refusal it is one at a time until the shop answers normally. An answer older than one already used MUST NOT undo that newer answer's stock or prices.
 - **FR-004**: Each home-page read MUST have a time limit shorter than the regular checks' 30 seconds. The default is 15 seconds, and it can be changed in the script's settings. A read that hits the limit is given up without affecting the panel.
 - **FR-005**: A home-page read MUST download only the page itself, not its pictures, styles or other files. The point is to keep the load on the shop no higher than one person refreshing the home page at the chosen delay.

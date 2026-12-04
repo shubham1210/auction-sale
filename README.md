@@ -16,7 +16,9 @@ Each request asks the shop for 20 listings. Change it in the panel's **Read … 
 
 ## Reading the home page
 
-The shop's home page carries **Deals of the Day** (its 12 newest listings) and a few category sections inside the page itself, and it often answers faster than the listings requests when the shop is busy. So the watcher reads it on its own pace, every 5 seconds by default (the **Home page every … sec** box, 5 at the fastest), next to the regular checks, which keep their own **Check every … sec** pace. Neither waits for the other.
+The shop's home page carries **Deals of the Day** (its 12 newest listings) and a few category sections inside the page itself, and it often answers faster than the listings requests when the shop is busy. So the watcher reads it on its own pace, every 5 seconds by default (the **Home page every … sec** box), next to the regular checks, which keep their own **Check every … sec** pace. Neither waits for the other.
+
+Both boxes go down to **1 second** for the moments that need it. Below 5 seconds the shop's bot check is more likely to block your session, and that can block checkout too. After a refusal the wait still starts at 10 seconds and doubles (up to a minute for the home page), however fast the box is set.
 
 - **… at a time** (next to the box): how many home-page reads may be out at once, 1 by default, 3 at most. With 2 and 5 seconds, a read starts every 2.5 seconds, so a slow answer at a busy moment doesn't hold up the next one. Each read still has its 15-second limit; after a refusal it goes back to one at a time and waits longer, as above. More reads mean more load on the shop at its busiest and a likelier security check on your session, so raise it a step at a time and watch the status line. `BFA.homeParallel(2)` sets it from the console.
 - Only the page's text is read, never shown, so none of its pictures, scripts or styles load: the same load on the shop as you pressing reload.

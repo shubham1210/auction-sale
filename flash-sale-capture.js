@@ -32,9 +32,11 @@
 //                  (with / without) and a Brand filter (Private label / other brands) sit above the list.
 //   Each listing and alert shows the shop's condition grade (e.g. "Prime > Good Condition").
 //   Big view       fills the screen with large pictures (Esc goes back to the small panel).
-//   Check every … sec   how often to check the newest listings (10 by default). This browser remembers what you type.
-//   Home page every … sec   how often to read the shop's home page for Deals of the Day (5 by default, 5 at the
-//                  fastest), on its own pace beside the checks. The status line starts with how its last
+//   Check every … sec   how often to check the newest listings (10 by default, 1 at the fastest). This browser
+//                  remembers what you type.
+//   Home page every … sec   how often to read the shop's home page for Deals of the Day (5 by default, 1 at the
+//                  fastest), on its own pace beside the checks. Below 5 the shop's bot check is more likely
+//                  to block you; after a refusal the wait still starts at 10 s and doubles. The status line starts with how its last
 //                  read went. A listing it finds first gets its condition grade at the next check.
 //                  BFA.probeHome() in the console compares its ways of reading the page at busy times.
 //   Browse store   the Clearance finder page (SETTINGS.finderUrl, the same index.html you can open on
@@ -636,7 +638,8 @@
   const LOCK = 'bfaWatcher.lock';
   const TAB = Math.random().toString(36).slice(2);
   const DEFAULT_INTERVAL_SEC = SETTINGS.intervalSec;
-  const MIN_INTERVAL_SEC = 5;            // a check is 1–4 requests 1.5 s apart, so faster gains nothing
+  const MIN_INTERVAL_SEC = 1;            // "Check every" and "Home page every" go down to 1 s
+  const BACKOFF_BASE_SEC = 5;            // after refusals the wait doubles from at least this, however fast the boxes are set
 
   const load = (key, empty) => {
     try { return { ...empty, ...JSON.parse(localStorage.getItem(key) || '{}') }; } catch { return { ...empty }; }
@@ -1083,7 +1086,7 @@
   // next. "… at a time" (1 by default, 3 at most) lets that many reads be out at once, their starts spread
   // evenly over the Home page delay; after a refusal it is one at a time until the shop answers normally.
   // Deals of the Day are handled before the page's other sections.
-  const MIN_HOME_SEC = 5, MAX_HOME_PAR = 3;
+  const MIN_HOME_SEC = 1, MAX_HOME_PAR = 3;
   const DEFAULT_HOME_SEC = Math.min(3600, Math.max(MIN_HOME_SEC, Math.round(SETTINGS.homeIntervalSec) || MIN_HOME_SEC));
   if ('homeSec' in state && !(state.homeSec >= MIN_HOME_SEC && state.homeSec <= 3600)) { delete state.homeSec; save(); }
   const DEFAULT_HOME_PAR = Math.min(MAX_HOME_PAR, Math.max(1, Math.round(SETTINGS.homeParallel) || 1));
@@ -1100,9 +1103,9 @@
   let minEndAt = Infinity, endDay = '', staleSince = 0, behind = [], notedNoDeals = false, noDealsNoteUntil = 0;
   const homeIntervalMs = () => (state.homeSec || DEFAULT_HOME_SEC) * 1000;
   // After refusals the wait doubles, up to a minute, so reads come back within a minute of the shop
-  // answering normally again (SC-006).
+  // answering normally again (SC-006). It doubles from at least 5 s (10, 20, 40, 60 s), even at a 1 s pace.
   const homeDelay = () => (homeStreak
-    ? Math.max(homeIntervalMs(), Math.min(SETTINGS.maxBackoffMin * 60000, 60000, homeIntervalMs() * 2 ** homeStreak))
+    ? Math.max(homeIntervalMs(), Math.min(SETTINGS.maxBackoffMin * 60000, 60000, Math.max(homeIntervalMs(), BACKOFF_BASE_SEC * 1000) * 2 ** homeStreak))
     : homeIntervalMs());
   const homeStyle = () => (SETTINGS.homeStyles.includes(state.homeStyle) ? state.homeStyle : SETTINGS.homeStyles[0]) || 'you';
   const homePar = () => (homeStreak ? 1 : state.homePar || DEFAULT_HOME_PAR);
@@ -1131,7 +1134,7 @@
     }, ms);
   }
   function homeSleepUntilWindow() { homeSchedule(Math.max(1000, nextWindowStart() - Date.now() + 1000)); }
-  // "Check now": a read straight away (even outside watch hours), but never sooner than 5 s after the last one started.
+  // "Check now": a read straight away (even outside watch hours), but never sooner than 1 s after the last one started.
   function homeNow() {
     if (stopped) return;
     if (homeInFlight >= homePar()) { homeDue = true; return; }
@@ -1875,9 +1878,9 @@
         <div class="controls">
           <div class="pace">
             <label class="every">Check every <input type="number" min="${MIN_INTERVAL_SEC}" max="3600" step="1" inputmode="numeric"
-              title="Seconds between checks (${MIN_INTERVAL_SEC} at the fastest). Empty it for the default, ${DEFAULT_INTERVAL_SEC}."> sec</label>
+              title="Seconds between checks (${MIN_INTERVAL_SEC} at the fastest; below 5 the shop's bot check is more likely to block you). Empty it for the default, ${DEFAULT_INTERVAL_SEC}."> sec</label>
             <label class="every">Home page every <input data-f="home" type="number" min="${MIN_HOME_SEC}" max="3600" step="1" inputmode="numeric"
-              title="Seconds between reads of the shop's home page (${MIN_HOME_SEC} at the fastest). Empty it for the default, ${DEFAULT_HOME_SEC}."> sec</label>
+              title="Seconds between reads of the shop's home page (${MIN_HOME_SEC} at the fastest; below 5 the shop's bot check is more likely to block you). Empty it for the default, ${DEFAULT_HOME_SEC}."> sec</label>
             <label class="every"><select data-f="homepar" title="Home-page reads allowed out at once. With 2, a read starts every half of the Home page delay, so a slow answer doesn't hold up the next. More reads put more load on the shop and make its security check likelier.">${Array.from({ length: MAX_HOME_PAR }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('')}</select> at a time</label>
             <label class="every">Read <select data-f="per" title="Listings asked for per request. Fewer come back faster when the shop is busy; a burst of new listings is read page after page.">${PAGE_SIZES.map((n) => `<option value="${n}">${n}</option>`).join('')}</select> per request</label>
           </div>
@@ -2132,7 +2135,7 @@
       clearTimeout(savedFlash);
       savedFlash = setTimeout(() => ui?.sec.classList.remove('ok'), 1500);
     }
-    if (!running && !stopped && windowAt()) schedule(Math.max(1000, nextDelay() - (Date.now() - lastDone)));
+    if (!running && !stopped && windowAt()) schedule(Math.max(250, nextDelay() - (Date.now() - lastDone)));
     render();
   }
 
@@ -2646,7 +2649,7 @@
         let last = 0;
         for (const style of SETTINGS.homeStyles) {
           for (let i = 0; i < rounds; i++) {
-            const wait = last + MIN_HOME_SEC * 1000 - Date.now();
+            const wait = last + 5000 - Date.now();              // a measurement: 5 s apart, whatever the box says
             if (wait > 0) await sleep(wait);
             last = Date.now();
             const r = await homeFetch(style);
@@ -2746,7 +2749,9 @@
     settings: SETTINGS,
   };
 
-  const nextDelay = () => (blockedStreak ? Math.min(SETTINGS.maxBackoffMin * 60000, intervalMs() * 2 ** blockedStreak) : intervalMs());
+  const nextDelay = () => (blockedStreak
+    ? Math.min(SETTINGS.maxBackoffMin * 60000, Math.max(intervalMs(), BACKOFF_BASE_SEC * 1000) * 2 ** blockedStreak)
+    : intervalMs());
   // Outside watch hours: no requests until the next window opens.
   function sleepUntilWindow() {
     schedule(Math.max(1000, nextWindowStart() - Date.now() + 1000));
@@ -2761,14 +2766,15 @@
       const started = Date.now();
       try { await tick(opts); } finally {
         if (!stopped) {
-          let wait = Math.max(1000, nextDelay() - (blockedStreak ? 0 : Date.now() - started));
+          // Paced from start to start; at least 0.25 s between the end of one check and the next.
+          let wait = Math.max(250, nextDelay() - (blockedStreak ? 0 : Date.now() - started));
           const w = windowAt();
           // Don't run past the end of watch hours.
           if (w?.end && Date.now() + wait > w.end.getTime()) {
             const after = new Date(w.end.getTime() + 1000);
             wait = windowAt(after) ? after - Date.now() : nextWindowStart(after) - Date.now() + 1000;
           }
-          schedule(Math.max(1000, wait)); render();
+          schedule(Math.max(250, wait)); render();
         }
       }
     }, ms);

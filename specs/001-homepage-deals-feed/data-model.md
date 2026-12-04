@@ -50,7 +50,7 @@ This is held in memory for the checking tab, next to the existing quick/full-che
 | Field | Notes |
 |---|---|
 | `homeTimer`, `homeNextAt`, `homeRunning` | A loop separate from `timer` / `nextAt` / `running` (FR-017). |
-| `homeStreak` | Refusals in a row. The wait grows `homeIntervalMs · 2^streak`, capped at 1 minute (and at `maxBackoffMin` if that is lower) so reads resume within a minute of the shop answering normally (FR-020, SC-006). It resets on any `ok` / `noDeals` read (FR-023). |
+| `homeStreak` | Refusals in a row. The wait grows `max(homeIntervalMs, 5 s) · 2^streak` (so 10, 20, 40 s… even at a 1 s pace), capped at 1 minute (and at `maxBackoffMin` if that is lower) so reads resume within a minute of the shop answering normally (FR-020, SC-006). It resets on any `ok` / `noDeals` read (FR-023). |
 | `homeSlowStreak` | Slow reads in a row. At 3 or more the status says the home page is slow (Edge Cases). |
 | `homeStarted` | Whether the first home read since page load has happened. That first read is a starting point for listings that aren't deals (research R8). |
 | `minEndAt`, `endDay` | The freshness baseline. It resets when `endAt` jumps forward by more than 12 hours (a new deal period: the countdown passed midnight) or the local date changes. A 1-hour threshold would hide copies more than an hour old. |
@@ -68,7 +68,7 @@ This is held in memory for the checking tab, next to the existing quick/full-che
 
 | Key | Default | Notes |
 |---|---|---|
-| `homeIntervalSec` | `5` | Default for the new box. The box rejects values below 5 and above 3600 (FR-001). |
+| `homeIntervalSec` | `5` | Default for the new box. The box rejects values below 1 and above 3600 (FR-001). |
 | `homeTimeoutSec` | `15` | Time limit for one home-page read (FR-004). |
 | `homeStaleSec` | `60` | A copy older than this counts as out of date (FR-006). |
 | `homeStyles` | `['you', 'fresh', 'plain']` | The order request styles are tried in. It can be changed after the peak probe (quickstart step 2). |

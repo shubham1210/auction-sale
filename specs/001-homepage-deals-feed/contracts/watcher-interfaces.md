@@ -9,12 +9,12 @@ This covers three things: the panel (what the user sees), the `window.BFA` conso
 It goes in `.status .controls .pace`, directly after the existing "Check every … sec" label and before "Read … per request":
 
 ```html
-<label class="every">Home page every <input type="number" min="5" max="3600" step="1" inputmode="numeric"
-  title="Seconds between reads of the shop's home page (5 at the fastest). Empty it for the default, 5."> sec</label>
+<label class="every">Home page every <input data-f="home" type="number" min="1" max="3600" step="1" inputmode="numeric"
+  title="Seconds between reads of the shop's home page (1 at the fastest; below 5 the shop's bot check is more likely to block you). Empty it for the default, 5."> sec</label>
 ```
 
 - **Typing**: the value applies on `change` and briefly shows the same green "saved" flash as "Check every". It takes effect from the next read; a read in progress is not interrupted.
-- **Limits**: an empty, zero or invalid value goes back to the default (`SETTINGS.homeIntervalSec`). Values are clamped to 5–3600.
+- **Limits**: an empty, zero or invalid value goes back to the default (`SETTINGS.homeIntervalSec`). Values are clamped to 1–3600. "Check every … sec" also goes down to 1. After refusals, both waits double from at least 5 s.
 - **Saving**: kept in `state.homeSec` only when it differs from the default.
 - **Other boxes**: "Check every … sec" keeps controlling the quick check only (FR-002).
 
@@ -77,7 +77,7 @@ The new keys are listed in [data-model.md §4](../data-model.md#4-settings-top-o
 
 ## 4. Network behaviour (what the shop sees)
 
-- At most **one** `GET /` in flight, starting no more often than the Home page box allows (FR-003, SC-007).
+- At most as many `GET /` in flight as the "… at a time" choice (1–3; one during a refusal back-off), starting no more often than the Home page delay divided by that number (FR-003, SC-007).
 - Only the HTML is requested. The response is read as text and never rendered, so no pictures, scripts or styles load (FR-005).
 - Request styles (research R1):
   - `you`: `credentials: 'include'`, `cache: 'no-store'`, `Accept: text/html`. The same cookies as the user's own page loads.
