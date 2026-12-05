@@ -22,6 +22,7 @@
 ### Session 2026-12-05
 
 - Q: Should any match go into the cart on its own? → A: No. Auto-cart is off for every watch, built-in or keyword (`SETTINGS.autoCart.enabled: false`). A new match beeps and pops up; Buy now or the pop-up puts it in the cart and opens checkout. Where this spec says "auto-cart follows today's rules", today's rule is now "off" unless turned back on in SETTINGS.
+- Q: How should the panel work on a phone? → A: A phone layout, chosen by the device (the browser's own "mobile" flag, or iPhone / Android "Mobile" in its user-agent text), never by the window size, so computers and tablets keep the existing panel unchanged. On a phone the panel fills the screen and the list takes the room left; the speed boxes and alert line sit behind a Settings button; the filters and keyword chips are one sideways-scrolling row; boxes use 16 px text so the phone doesn't zoom in. Phone browsers can't show pop-ups for a page, so the panel stops offering them there; the sound and the panel still alert.
 
 ### Session 2026-12-04
 

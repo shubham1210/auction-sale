@@ -59,6 +59,19 @@ The panel remembers these filters. When nothing matches, **Clear filters** reset
 
 **Clear list** empties New listings (click it twice: the first click arms it for 4 seconds). Matches aren't touched. Within a few seconds the list starts again with an **Already listed** group (what the home page and the newest listings show at that moment), and only real arrivals appear above it. `BFA.clearFeed()` in the console does the same.
 
+## On a phone
+
+On a phone the panel switches to a phone layout. Computers and tablets keep the panel as it is above, however small the window. The watcher goes by the device, not the window size: Chrome and Samsung Internet say whether they run on a phone; Safari on iPhone and Firefox on Android are recognised by the browser name they send. A phone set to **Desktop site** gets the computer panel.
+
+- The panel fills the screen and the list gets most of it; swipe the list to scroll. **Hide** leaves a bar at the bottom, and **Show** brings the panel back.
+- **Settings**, next to **Check now** and **Checkout**, shows the speed boxes (**Check every**, **Home page every**, **… at a time**, **Read … per request**) and the alert line. Tap it again to put them away.
+- The filters above New listings and the keyword chips above Matches are one row each: swipe the row sideways for the rest.
+- **Big view** shows pictures two to a row (Matches one to a row).
+- With the phone on its side the screen is too short for everything, so the whole panel scrolls: swipe the top part up to give the list more room.
+- Phone browsers don't show pop-ups for a page (only installed apps can), so a match alerts you with the sound and the panel. The sound stays muted until you tap the page once.
+- Keep the shop tab open in front and the screen on. A phone browser slows down or pauses a page in the background or behind a locked screen, and the checks stop until you come back.
+- To start it: in Chrome on Android, open the shop, type the bookmark's name in the address bar and tap the bookmark in the suggestions. In Safari on iPhone, open the shop and tap the bookmark under Bookmarks.
+
 ## Put it on GitHub Pages
 
 1. Create a new repository on GitHub, for example `clearance-finder`. On a free GitHub account it must be **public** for Pages to work; the page only contains public product data.

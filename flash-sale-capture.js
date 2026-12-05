@@ -44,6 +44,10 @@
 //                  its own) inside the panel, in Big view. Its Sync button reads the shop directly and
 //                  the synced list is kept for next time. A banner there offers to add the new listings
 //                  the watcher has seen since your last sync.
+//   On a phone     (the device decides, not the window size) the panel fills the screen and the list gets
+//                  the room; the speed boxes wait behind Settings, and the filter row and keyword chips swipe
+//                  sideways. Computers and tablets keep the panel above. Phone browsers show no pop-ups for a
+//                  page, so there the sound and the panel alert you.
 
 (function () {
   'use strict';
@@ -1519,7 +1523,12 @@
     addEventListener('focus', stopFlash);
   }
 
-  const canNotify = () => SETTINGS.desktopNotify && 'Notification' in window && Notification.permission === 'granted';
+  // Phone browsers don't show pop-ups for a page: Safari on iPhone has no Notification at all, and Chrome on
+  // Android (phone or tablet) has it but refuses to make one (only installed apps can). There the sound and the
+  // panel alert you. A browser that refuses the first pop-up is treated the same from then on.
+  let popupsFailed = false;
+  const popupsWork = () => 'Notification' in window && !popupsFailed && !navigator.userAgentData?.mobile && !/Android/i.test(navigator.userAgent || '');
+  const canNotify = () => SETTINGS.desktopNotify && popupsWork() && Notification.permission === 'granted';
 
   function alertUser(fresh) {
     beep();
@@ -1542,7 +1551,7 @@
           icon: item.img || undefined, tag: 'bfa-' + p.id, requireInteraction: true,
         });
         n.onclick = (e) => { e.preventDefault(); n.close(); buyNow(item); };
-      } catch (e) { console.warn('[BFA watcher] desktop alert failed:', e); }
+      } catch (e) { if (e?.name === 'TypeError') popupsFailed = true; console.warn('[BFA watcher] desktop alert failed:', e); }
     }
     if (fresh.length > show.length) {
       try { new Notification(`BuyFromAuction: ${fresh.length - show.length} more match(es)`, { body: 'Open the watcher panel to see them all.', tag: 'bfa-more' }); } catch {}
@@ -1557,7 +1566,7 @@
         body: 'A real alert looks like this. Clicking it puts the item in your cart and opens checkout.', tag: 'bfa-test',
       });
       n.onclick = () => { window.focus(); n.close(); };
-    } catch (e) { console.warn('[BFA watcher] desktop alert failed:', e); }
+    } catch (e) { if (e?.name === 'TypeError') popupsFailed = true; console.warn('[BFA watcher] desktop alert failed:', e); }
   }
 
   // ---------- Clearance finder link ----------
@@ -1710,7 +1719,7 @@
   .panel{--ink:#1E2A44;--paper:#FFFFFF;--soft:#F2F4F8;--line:#DCE1EA;--muted:#556074;--accent:#C8372D;--accent-text:#B3261E;
     --good:#1B6E3F;--bad:#B42318;--warn-bg:#FFF3D1;--warn-ink:#704600;--head:#1E2A44;--head-ink:#FFFFFF;--hit:rgba(200,55,45,.10);
     position:fixed;right:16px;bottom:16px;z-index:2147483647;display:flex;flex-direction:column;
-    width:min(420px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:hidden;
+    width:min(420px,calc(100vw - 32px));max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow:hidden;
     font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--paper);
     border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 36px rgba(15,23,42,.28);text-align:left;-webkit-font-smoothing:antialiased;
     color-scheme:light}
@@ -1750,6 +1759,7 @@
   .btn.big{font-size:15px;padding:9px 16px}
   .btn.sm{font-size:13px;padding:5px 10px}
   .btn.armed{color:#fff;background:var(--accent);border-color:var(--accent)}
+  .optsbtn{display:none}
   :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .alerts{display:flex;align-items:center;gap:10px;padding:8px 14px;font-size:13px;color:var(--muted);border-bottom:1px solid var(--line)}
   .alerts .msg{flex:1}
@@ -1791,7 +1801,7 @@
   .count:empty{display:none}
   .lists{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
   .list{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none}
-  .panel:not(.big) .list{max-height:min(50vh,460px)}
+  .panel:not(.big) .list{max-height:min(50vh,460px);max-height:min(50dvh,460px)}
   .list[data-list="store"]{display:flex;flex-direction:column;overflow:hidden}
   .panel:not(.big) .list[data-list="store"]{height:min(75vh,680px);max-height:none}
   .store-frame{flex:1 1 auto;display:block;width:100%;min-height:0;border:0;background:#EEF1F4}
@@ -1864,7 +1874,58 @@
   .panel.big .row .side{flex-direction:row;align-items:center;justify-content:space-between;margin-top:auto;font-size:13px}
   .panel.big .row.recent,.panel.big .card.new{box-shadow:0 0 0 2px var(--accent)}
   .panel.big .card.new{background:var(--paper)}
-  .panel.big .act{margin-top:auto}`;
+  .panel.big .act{margin-top:auto}
+  /* Phone layout, only on a phone (the device decides, see isPhone): computers and tablets keep the panel above,
+     however narrow the window. The panel fills the screen and the list gets the room. The speed boxes and the
+     alert line wait behind Settings; the filters and the keyword chips are one row you swipe sideways. If the
+     screen is too short for the list (a phone on its side), the whole panel scrolls. Hide leaves a bar at the
+     bottom. Bigger buttons, and 16 px text in the boxes so the phone doesn't zoom in when you type. */
+  .panel.phone,.panel.phone.big{top:0;right:0;bottom:0;left:0;width:auto;max-height:none;border:0;border-radius:0;box-shadow:none;
+    padding-bottom:env(safe-area-inset-bottom)}
+  .panel.phone.min{top:auto;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));left:8px;width:auto;padding-bottom:0;
+    border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(15,23,42,.3)}
+  .phone .btn{min-height:40px}
+  .phone .btn.sm{min-height:36px}
+  .phone .hbtn{padding:7px 12px}
+  .phone .chip>*{padding:7px 10px}
+  .phone .chip .del{padding:7px 12px 7px 4px}
+  .phone .every input,.phone .every select,.phone .tools .q,.phone .tools .condq,.phone .tools select,.phone .addkw .kw{font-size:16px}
+  .phone header{padding-top:calc(8px + env(safe-area-inset-top));padding-bottom:8px}
+  .phone .body{overflow-y:auto;overscroll-behavior:contain}
+  .phone .status,.panel.phone.big .status{display:block;padding:8px 12px}
+  .phone .state{font-size:15px}
+  .phone .sub{margin-top:2px;font-size:12px}
+  .panel.phone:not(.opts) .sub{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .phone .controls,.panel.phone.big .controls{margin-top:8px}
+  .phone .controls>.btn{flex:1 1 auto;justify-content:center}
+  .phone .optsbtn{display:inline-flex}
+  .phone .optsbtn[aria-expanded="true"]{color:var(--accent-text);border-color:var(--accent)}
+  .phone .pace{display:none;order:1;width:100%;margin:4px 0 0}
+  .panel.phone.opts .pace{display:flex}
+  .panel.phone:not(.opts) .alerts:not(.off){display:none}
+  .phone .alerts,.phone .note{padding:8px 12px}
+  .phone .bar,.panel.phone.big .bar{flex-direction:column;align-items:stretch}
+  .phone .tabs{overflow-x:auto}
+  .phone .tab,.panel.phone.big .tab{flex:1 0 auto;padding:11px 6px 9px;white-space:nowrap}
+  .phone .tools,.panel.phone.big .tools{flex:none;flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;border-top:1px solid var(--line);padding:8px 12px}
+  .phone .tools>*{flex:none}
+  .phone .tools .q,.panel.phone.big .tools .q,.phone .tools .condq,.panel.phone.big .tools .condq{flex:0 0 170px}
+  .phone .watch,.panel.phone.big .watch{flex:none;flex-direction:column;flex-wrap:nowrap;align-items:stretch;border-top:1px solid var(--line);padding:8px 12px}
+  .panel.phone.big .addkw{flex:none}
+  .phone .chips,.panel.phone.big .chips{flex:none;flex-wrap:nowrap;overflow-x:auto}
+  .phone .chip{flex:none}
+  .phone .lists{min-height:240px}
+  .panel.phone:not(.big) .list{max-height:none}
+  .panel.phone:not(.big) .list[data-list="store"]{height:auto}
+  .phone .card{grid-template-columns:64px 1fr;gap:10px;padding:12px}
+  .panel.phone:not(.big) .card .thumb{width:64px;height:64px}
+  .phone .row{padding:10px 12px}
+  .phone .act{flex-wrap:wrap;gap:8px 14px}
+  .phone .act .found{flex-basis:100%;margin-left:0;white-space:normal}
+  .panel.phone.big .list:not([data-list="store"]){grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;padding:10px}
+  .panel.phone.big .list[data-list="matches"]{grid-template-columns:1fr}
+  .panel.phone.big .batch{margin:0 -10px;padding:8px 12px;top:-10px}
+  .panel.phone.big .batch:first-child{margin-top:-10px}`;
 
   const PANEL_HTML = `
   <div class="panel" role="complementary" aria-label="Deal watcher">
@@ -1890,6 +1951,7 @@
           </div>
           <button class="btn" data-a="scan" type="button">Check now</button>
           <a class="btn" href="/checkout/" target="_blank" rel="noopener">Checkout</a>
+          <button class="btn optsbtn" data-a="opts" type="button" aria-expanded="false" title="The speed boxes and the alert test">Settings</button>
         </div>
       </section>
       <div class="alerts"><span class="msg"></span><button class="btn sm" data-a="alerts" type="button"></button></div>
@@ -1970,6 +2032,12 @@
     return src ? `<img class="thumb" src="${esc(src)}" alt="" loading="lazy" decoding="async">` : '<div class="thumb none">No picture</div>';
   };
 
+  // A phone, not a tablet or a computer: the device says so (Chrome and Samsung Internet directly; other
+  // browsers in their user-agent text: iPhone, or Android with "Mobile"). The window's width doesn't count,
+  // so a narrow desktop window keeps the desktop panel. "Desktop site" on a phone gets the desktop panel too.
+  const isPhone = () => (typeof navigator.userAgentData?.mobile === 'boolean' && navigator.userAgentData.mobile)
+    || /iPhone|iPod|Android.*Mobile|Windows Phone|IEMobile|Opera Mini/i.test(navigator.userAgent || '');
+
   let host = null, ui = null, savedFlash = null;
   function mount() {
     document.getElementById('bfa-w')?.remove();
@@ -1984,11 +2052,12 @@
       homeSec: $('.every input[data-f="home"]'), homePar: $('.every select[data-f="homepar"]'),
       alerts: $('.alerts'), alertsMsg: $('.alerts .msg'), alertsBtn: $('.alerts .btn'), note: $('.note'),
       tabs: [...root.querySelectorAll('.tab')], matches: $('[data-list="matches"]'), feed: $('[data-list="feed"]'),
-      jump: $('.jump'), bigBtn: $('[data-a="big"]'), minBtn: $('[data-a="min"]'),
+      jump: $('.jump'), bigBtn: $('[data-a="big"]'), minBtn: $('[data-a="min"]'), optsBtn: $('[data-a="opts"]'),
       tools: $('.tools'), q: $('.tools .q'), sort: $('.tools .sort'), shown: $('.shown'),
       condq: $('.tools .condq'), conds: $('#bfa-conds'), pics: $('.tools .pics'), brand: $('.tools .brand'), clearBtn: $('.tools .clearfeed'),
       watch: $('.watch'), addkw: $('.addkw'), kw: $('.addkw .kw'), chips: $('.chips'), store: $('[data-list="store"]'),
     };
+    ui.panel.classList.toggle('phone', isPhone());
     storeFrame = null; storeStage = '';
     matchesHtml = null; condOptions = null; chipsHtml = null;
     if (!Object.hasOwn(SORTS, prefs.feedSort)) prefs.feedSort = 'new';
@@ -2042,6 +2111,7 @@
       case 'scan': tick({ full: true }); homeNow(); break;
       case 'min': setMin(!minimized); break;
       case 'big': setBig(!prefs.big); break;
+      case 'opts': ui.optsBtn.setAttribute('aria-expanded', String(ui.panel.classList.toggle('opts'))); break;     // the phone layout only
       case 'alerts': alertsAction(el.dataset.kind); break;
       case 'top': ui.feed.scrollTo({ top: 0, behavior: 'smooth' }); break;     // reaching the top clears the pill
       case 'finder': openFinder(); break;
@@ -2314,7 +2384,7 @@
     || (homeLast.outcome === 'slow' && homeSlowStreak >= 3) || !!staleSince);
 
   function alertsInfo() {
-    const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+    const perm = popupsWork() ? Notification.permission : 'unsupported';
     const muted = SETTINGS.sound && navigator.userActivation && !navigator.userActivation.hasBeenActive;
     if (SETTINGS.desktopNotify && perm === 'default')
       return { off: true, kind: 'perm', btn: 'Turn on alerts', msg: 'Desktop alerts are off. Turn them on so a match pops up even when this tab is hidden.' };
@@ -2323,7 +2393,8 @@
     if (SETTINGS.desktopNotify && perm === 'denied')
       return { off: true, kind: 'test', btn: 'Test sound', msg: 'Desktop alerts are blocked for this site. Allow notifications from the icon left of the address bar.' };
     const parts = [SETTINGS.sound && `${SETTINGS.soundSec ?? 2}-second sound`, canNotify() && 'desktop pop-up'].filter(Boolean);
-    return { off: false, kind: 'test', btn: 'Test alert', msg: parts.length ? `Alerts on: ${parts.join(' + ')}.` : 'Sound and desktop alerts are switched off in SETTINGS.' };
+    const noPopups = SETTINGS.desktopNotify && !popupsWork() ? " This browser can't show pop-ups, so keep this tab open in front." : '';
+    return { off: false, kind: 'test', btn: 'Test alert', msg: parts.length ? `Alerts on: ${parts.join(' + ')}.${noPopups}` : 'Sound and desktop alerts are switched off in SETTINGS.' };
   }
   function renderAlerts() {
     const a = alertsInfo();
