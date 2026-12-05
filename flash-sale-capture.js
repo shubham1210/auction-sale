@@ -24,8 +24,9 @@
 //                  Type keywords above the list ("air fryer, dyson -refurbished") to watch for them too: each
 //                  is searched for in every full check, and every new listing is checked against it.
 //                  Covers, cases, protectors and the like are skipped unless the keyword names one ("iphone case").
-//                  What's already in stock when you add one shows without an alert. 🛒 on a keyword
-//                  turns auto-cart on for it (off by default). Built-in watches can be paused there.
+//                  What's already in stock when you add one shows without an alert. Nothing goes into
+//                  your cart on its own (SETTINGS.autoCart.enabled is false): a new match beeps and pops up,
+//                  and you click Buy now. Built-in watches can be paused there.
 //   New listings   every listing the watcher sees arrive that is still in stock, newest at the top.
 //                  Earlier ones stay where they are, so you can scroll back through the day. Search,
 //                  sort (newest, price, discount), a Condition box ("good, superb"), a Photo filter
@@ -189,7 +190,10 @@
     homeStyles: ['you', 'fresh', 'plain'],   // the order to try ways of reading the home page; see BFA.probeHome()
     reloadEveryHours: 4,    // Tampermonkey only: reload the idle watcher tab this often to refresh login and the site's checks
     autoCart: {
-      enabled: true,        // put new matches straight into your cart, so "Buy now" goes straight to checkout
+      // false: no watch puts anything in your cart. A new match beeps and pops up; "Buy now" (or clicking
+      // the pop-up) puts it in your cart and opens checkout. true: new matches from the built-in watches,
+      // and from keywords with 🛒 on, go into your cart on their own (🛒 shows on the chips only then).
+      enabled: false,
       maxPerCheck: 5,       // safety cap: at most this many items added in one check
       maxPrice: null,       // e.g. 60000 to never auto-add anything above ₹60,000
     },
@@ -2338,8 +2342,8 @@
   function renderNote() {
     const notes = [];
     if (pausedNote && Date.now() < pausedUntil) notes.push(pausedNote);
-    if (SETTINGS.autoCart?.enabled && document.body && !document.body.classList.contains('logged-in'))
-      notes.push("You're not logged in, so items go into a guest cart. Log in to buyfromauction.in in this tab.");
+    if (document.body && !document.body.classList.contains('logged-in'))
+      notes.push("You're not logged in, so Buy now puts items into a guest cart. Log in to buyfromauction.in in this tab.");
     if (Date.now() < noDealsNoteUntil)
       notes.push("The shop's home page has no Deals of the Day section right now; using its other sections and the regular checks.");
     if (staleSince && homeLast) {

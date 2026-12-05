@@ -19,6 +19,10 @@
 
 ## Clarifications
 
+### Session 2026-12-05
+
+- Q: Should any match go into the cart on its own? → A: No. Auto-cart is off for every watch, built-in or keyword (`SETTINGS.autoCart.enabled: false`). A new match beeps and pops up; Buy now or the pop-up puts it in the cart and opens checkout. Where this spec says "auto-cart follows today's rules", today's rule is now "off" unless turned back on in SETTINGS.
+
 ### Session 2026-12-04
 
 - Q: Can "Check every" and "Home page every" go down to 1 second for busy moments? → A: Yes, both go down to 1 second (FR-001, FR-002 changed). After a refusal the wait still starts from 5 seconds and doubles, so a fast setting doesn't retry a refusing shop every few seconds.

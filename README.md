@@ -43,7 +43,7 @@ Type what you're after in the box above the **Matches** list, for example `air f
 - The watcher searches the shop for a new keyword straight away and again in every full check. It also checks every new listing against it.
 - Matches and New listings come from the same checks. Every check (every 10 seconds) reads the newest listings, and both tabs update from it. Every full check (every 10 minutes, on **Check now**, and when you add a keyword) also runs each watch's search and checks the watches against everything New listings keeps. The watcher asks the shop for the matching listings by ID, so their stock is up to date; sold ones leave both tabs. A listing tagged **Match:** in New listings is always one that Matches lists.
 - What's already in stock when you add a keyword shows under Matches without an alert. Listings that turn up after that alert you like any other match.
-- New keyword matches don't go into your cart on their own. Click 🛒 on a keyword to turn that on for it; it turns red when on.
+- No match goes into your cart on its own, from a keyword or a built-in watch. A new match beeps and pops up; **Buy now** (or clicking the pop-up) puts it in your cart and opens checkout. To have new matches added automatically, set `autoCart.enabled: true` in the script's `SETTINGS`: the built-in watches then add theirs, and a 🛒 appears on each keyword to turn it on for that keyword.
 - Click **×** to stop watching a keyword. The watches built into the script (Rosier ghee, Phones, Tablets 13"+) can't be removed here: click one to pause it, and again to resume.
 - Keywords are kept in this browser and work from any buyfromauction.in tab.
 
