@@ -220,3 +220,11 @@
   - T033: the unchanged-behaviour pass, including the phone layout on a phone.
 
   For each: outcomes of the last 60 reads; any HTTP 524, and how long it took; the way of asking in use; Gate A and Gate B results; normal page load times. Paste the `BFA.probeHome({ rounds: 5 })` tables here; 001's T011 can point to them.
+- **First live sample** (part of T011): 2026-12-10, 18:09–18:16 IST, the user's shop tab. `homeTimeoutSec` was 150, so 2.9.1 was running, and the alert table came from 2.9.1's line 1572.
+  - **8 reads, all `ok`**: first byte after 0.16–2.3 s, whole page after 0.2–2.5 s, 264 KB each. The shop was quick, so no read came near any limit and the 150-second change wasn't exercised. That needs a slow moment.
+  - **Way of asking: `plain`** (no login, the plain address). The watcher had moved there after earlier refusals of `you` and `fresh`, and stays until `BFA.reset()`. That is also why the request the user copied had no cookie line.
+  - **Saved copies**: ages 0, 33, 93, 20, 80, 140, 200 and 0 s. The shop served the same saved copy for up to about 3 minutes: the reads from 18:12 to 18:15 aged 20 → 80 → 140 → 200 s. Copies over 60 s count as out of date, so deals from them arrive late, and their stock and price changes aren't applied.
+  - **One read a minute, not one every 5 s**: the reads were exactly 60 s apart (18:09:22, 18:10:22, …). The most likely cause is Chrome's throttling of timers in a tab that has been in the background for over 5 minutes (at most one wake-up a minute), unless the box was set to 60. 001 research R6 kept a timer in a Web Worker in reserve for this. It is outside this feature.
+  - **Gate A, not decided**: `ms − ttfbMs` was 144, 210, 37, 33, 33, 1660, 86 and 89 ms, so 7 of 8 within 1 s. That is too few reads, and none at a slow moment.
+  - **Gate B, not compared yet**: the only normal load (17:58:15, with the login) took 0.95 s to the first byte, at a different moment and in a different way from these reads.
+  - **Next**: run `BFA.reset()` to return to `you`; keep the shop tab visible; repeat at peak.
