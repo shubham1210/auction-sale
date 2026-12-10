@@ -1125,6 +1125,10 @@ const LV={byUrl:new Map(),byId:new Map(),byKey:new Map(),gone:new Map()};
 const LIVE_TAB=Math.random().toString(36).slice(2);
 const liveFilesOK=()=>!!(window.BFASync&&BFASync.live&&Number(BFASync.version)>=1.2);
 const liveOn=()=>liveFilesOK()&&watchOn();
+// bfa-sync.js loads after this script (defer), and from a slow host after the list is shown: until the
+// page has finished loading, a missing BFASync means "not here yet", not "out of step".
+let liveDomDone=false;
+document.addEventListener("DOMContentLoaded",()=>{liveDomDone=true;if(live.mode==="off"||live.reason==="files")liveStart()},{once:true});
 const liveLv=()=>live.mode==="live"||live.mode==="updating";
 const liveFresh=()=>!live.fullAt||Date.now()-live.fullAt>LIVE.staleUpdatingMs?"updating":"live";
 
@@ -1137,7 +1141,7 @@ function liveStart(){
   if(Array.isArray(SRC.gone))SRC.gone.forEach(g=>{if(g&&g.u&&Date.now()-g.ck<864e5)LV.gone.set(g.u,{id:g.id||0,u:g.u,ck:g.ck,inStock:false})});
   live.goneSince=0;
   if(liveOn()){liveIndex();liveSetMode(liveFresh());liveTimers();liveVisit();liveDue()}
-  else if(watchOn()&&!liveFilesOK())liveSetMode("notlive","files");
+  else if(watchOn()&&!liveFilesOK()&&(window.BFASync||liveDomDone))liveSetMode("notlive","files");
 }
 function liveStop(){if(live.readCtl)live.readCtl.abort();live.want.clear();live.pending.clear();liveSetMode("off")}
 

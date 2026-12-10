@@ -536,3 +536,18 @@ test('T27 GitHub Pages: pictures asked for as before (no referrer)', async ({ co
   expect(await page.evaluate(() => IMG_REF)).toBe('no-referrer');
   await expect.poll(() => page.evaluate(() => imgOK), { timeout: 15000 }).toBe(false);   // today's behaviour there
 });
+
+test('T28 a slow bfa-sync.js (arrives after the list is shown): live, not "out of step"', async ({ context, page }) => {
+  // A slower file host than GitHub Pages (found on the real shop with the branch's test link).
+  await boot(context, page, {
+    before: () => context.route('https://shubham1210.github.io/auction-sale/bfa-sync.js*', async (route) => {
+      await new Promise((r) => setTimeout(r, 4000));
+      await route.fallback();
+    }),
+  });
+  const frame = await H.openStore(page);
+  expect(await frame.evaluate(() => !!window.BFASync)).toBe(false);                 // the list is up before the file
+  await expect.poll(() => H.header(frame), { timeout: 60000 }).toMatch(/^(Updating from|Live from) BuyFromAuction/);
+  expect(await H.header(frame)).not.toContain('out of step');
+  await H.waitHeader(frame, 'Live from BuyFromAuction', 120000);
+});

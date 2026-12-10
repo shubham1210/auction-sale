@@ -768,6 +768,9 @@ Each story's tests are written before its code and should fail until the code ex
   - `probe()` tries up to 3 of the newest pictures and turns photos off only if all of them fail; it tries again after a whole-list read if photos were off.
   - In the stand-in: `createShop({ hotlink })` refuses pictures whose referrer isn't the shop, and `missingImage()` answers 404.
   - Tests T25–T27 in `tests/browser/live-store.spec.js` ([contracts/browser-tests.md](contracts/browser-tests.md)).
+- [X] T057 A slow `bfa-sync.js` left the page `Not live: this page's files are out of step` for good (found on the real shop with the branch's test link, 2026-12-10):
+  - In `index.html`: until the page has finished loading (`DOMContentLoaded`, after deferred scripts), a missing `BFASync` means "not loaded yet"; `liveStart()` runs again then. An old `bfa-sync.js` still shows `out of step` (T23).
+  - Test T28 in `tests/browser/live-store.spec.js`.
 
 ---
 
