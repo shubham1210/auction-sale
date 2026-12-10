@@ -137,6 +137,7 @@ What the saved page held:
 - **Decision**: 15 s (`SETTINGS.homeTimeoutSec`). A read that hits it is `slow`; the next read stays on schedule; after 3 in a row the status says the home page is slow.
 - **Rationale**: it is long enough for a busy WordPress render, and short enough that a stuck read can't hold back more than two 5 s cycles. The regular checks keep their 30 s limit.
 - **Alternatives considered**: 5 s, which would drop many peak answers, and 30 s, which is as slow as today.
+- **Replaced** by [002 research R1](../002-home-read-timeout/research.md#r1-the-time-limit-150-seconds) on 2026-12-10: 150 s.
 
 ## R11. WooCommerce Deals: which products appear in Deals of the Day
 
