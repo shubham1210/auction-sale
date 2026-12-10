@@ -551,3 +551,18 @@ test('T28 a slow bfa-sync.js (arrives after the list is shown): live, not "out o
   expect(await H.header(frame)).not.toContain('out of step');
   await H.waitHeader(frame, 'Live from BuyFromAuction', 120000);
 });
+
+test('T29 an old list whose newest pictures are gone: the other photos still show', async ({ context, page }) => {
+  // The built-in list is weeks old on the real shop: its newest listings have sold and their pictures are gone.
+  await boot(context, page, {
+    hotlink: true,
+    before: async (s) => {
+      const d = JSON.parse(require('node:fs').readFileSync(require('node:path').join(H.ROOT, 'data.json'), 'utf8'));
+      const newest = d.rows.slice(0, 400).filter((r) => r[5]).sort((a, b) => String(b[8]).localeCompare(String(a[8]))).slice(0, 5);
+      for (const r of newest) s.missingImage(`/wp-content/uploads/${r[5]}`);
+    },
+  });
+  const frame = await H.openStore(page);
+  await expect.poll(async () => (await imgState(frame)).imgOK, { timeout: 15000 }).toBe(true);
+  expect((await imgState(frame)).imgs).toBeGreaterThan(20);
+});

@@ -771,6 +771,9 @@ Each story's tests are written before its code and should fail until the code ex
 - [X] T057 A slow `bfa-sync.js` left the page `Not live: this page's files are out of step` for good (found on the real shop with the branch's test link, 2026-12-10):
   - In `index.html`: until the page has finished loading (`DOMContentLoaded`, after deferred scripts), a missing `BFASync` means "not loaded yet"; `liveStart()` runs again then. An old `bfa-sync.js` still shows `out of step` (T23).
   - Test T28 in `tests/browser/live-store.spec.js`.
+- [X] T058 Photos off in Browse store on the real shop, with the 23 Oct built-in list (2026-12-11): `probe()` tested the 3 newest pictures, which had sold and been deleted (404), and turned every photo off ("Photo opens on the site" on every card).
+  - In `index.html`: inside Browse store (`ON_SHOP`) the pictures are the shop's own, so `probe()` sets photos on without a test; each card still falls back on its own. GitHub Pages keeps the test (T27).
+  - Test T29 in `tests/browser/live-store.spec.js`.
 
 ---
 

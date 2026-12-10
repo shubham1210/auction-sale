@@ -842,7 +842,11 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape"){if(!$("syncPop").hi
 /* probe whether this page may load photos from the shop */
 // Up to three of the newest pictures: photos are turned off only if none of them loads (one missing or refused
 // picture used to turn off every photo). Inside Browse store pictures are asked for as the shop's own pages ask.
-function probe(){const pick=items.filter(x=>x.img&&!x.sold).sort((a,b)=>(b.pub||"").localeCompare(a.pub||"")).slice(0,3);
+// In Browse store the pictures are the shop's own (same address): nothing to test, and a test on an old list
+// would pick pictures of listings that have sold since (gone, 404) and turn every photo off. Each card still
+// falls back on its own if its picture fails.
+function probe(){if(ON_SHOP){imgOK=true;return}
+  const pick=items.filter(x=>x.img&&!x.sold).sort((a,b)=>(b.pub||"").localeCompare(a.pub||"")).slice(0,3);
   if(!pick.length){imgOK=false;return}
   const was=imgOK;let left=pick.length,done=false;
   const fin=ok=>{if(done)return;if(!ok&&--left>0)return;done=true;imgOK=ok;if(ok!==was&&was!==null||!ok){render(false);buildRail()}};

@@ -106,6 +106,7 @@ Each entry is `{ at, kind, url, status }`.
 | T26 | One listing's picture missing (404): the other photos still show; only that card says `Photo unavailable`. | Photos |
 | T27 | The page on its GitHub Pages address keeps asking for pictures with no referrer; with hotlink protection on, it turns photos off as today. | R13, today's behaviour |
 | T28 | `bfa-sync.js` arrives 4 s after the list is shown (a slower file host): the page goes live; it never says `out of step`. | R13 |
+| T29 | Hotlink protection on, and the 5 newest built-in listings' pictures gone (404), as on a weeks-old list: photos stay on in Browse store. | Photos |
 
 ## Real-shop run (`real-shop.spec.js`)
 
