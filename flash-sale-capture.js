@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         BuyFromAuction Deal Watcher
 // @namespace    bfa-deal-watcher
-// @version      2.9.1
-// @description  Reads BuyFromAuction's home page every 5 seconds for Deals of the Day and checks its newest listings every 10 seconds (you can change both), shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click. A Browse store tab shows the Clearance finder page, synced straight from the shop.
+// @version      2.10.0
+// @description  Reads BuyFromAuction's home page every 5 seconds for Deals of the Day and checks its newest listings every 10 seconds (you can change both), shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click. A Browse store tab shows the Clearance finder page, kept live from the shop.
 // @match        https://buyfromauction.in/*
 // @match        https://www.buyfromauction.in/*
 // @match        http://buyfromauction.in/*
@@ -1638,7 +1638,12 @@
     for (const [w, origin] of targets) if (w.closed || !tell(w, origin, { type: 'live', ...snap })) finders.delete(w);
   }
 
-  async function proxyFetch(w, origin, d) {
+  // The store's requests wait in a queue and go out one at a time, only between the watcher's own checks
+  // (none running, the usual gap since the last request, the watcher's or the store's, and the next check not
+  // due within 2 s, or a fifth of "Check every" when that is shorter), so the store never delays a check. While the watcher backs off after refusals, they are answered `paused` and nothing is
+  // sent. They never move lastReq, so the watcher's own pace is unchanged (specs/004 research R2).
+  let storeQueue = [], storeBusy = false, storeTimer = null, storeLast = 0;
+  function proxyFetch(w, origin, d) {
     const reply = (m) => tell(w, origin, { type: 'fetched', id: d.id, ...m });
     let url = null;
     try { url = new URL(String(d.url || ''), location.origin); } catch {}
@@ -1646,14 +1651,51 @@
       reply({ status: 0, error: "only the shop's product lists can be read through the watcher" });
       return;
     }
-    try {
-      const res = await fetchT(new URL(url.pathname + url.search, location.origin), FETCH_OPTS);
-      const headers = {};
-      for (const k of ['content-type', 'x-wp-total', 'x-wp-totalpages']) { const v = res.headers.get(k); if (v != null) headers[k] = v; }
-      reply({ status: res.status, headers, body: await res.text() });
-    } catch (e) {
-      reply({ status: 0, error: e.name === 'AbortError' ? 'the shop took too long to answer' : String(e.message || e) });
+    if (storeQueue.length >= 300) { reply({ status: 0, error: 'busy' }); return; }
+    storeQueue.push({ w, origin, id: d.id, url, reply });
+    storeNext();
+  }
+  function storeNext() {
+    clearTimeout(storeTimer); storeTimer = null;
+    if (stopped || storeBusy) return;
+    storeQueue = storeQueue.filter((q) => !q.w.closed);
+    if (!storeQueue.length) return;
+    if (blockedStreak > 0) {
+      const until = nextAt || Date.now() + nextDelay();
+      for (const q of storeQueue.splice(0)) q.reply({ status: 0, paused: true, until });
+      return;
     }
+    if (running || Date.now() - Math.max(lastReq, storeLast) < SETTINGS.requestGapMs || (nextAt && nextAt - Date.now() <= Math.min(2000, intervalMs() / 5))) {
+      storeTimer = setTimeout(storeNext, 250);
+      return;
+    }
+    const q = storeQueue.shift();
+    storeBusy = true;
+    storeLast = Date.now();
+    (async () => {
+      try {
+        const res = await fetchT(new URL(q.url.pathname + q.url.search, location.origin), FETCH_OPTS);
+        const headers = {};
+        for (const k of ['content-type', 'x-wp-total', 'x-wp-totalpages']) { const v = res.headers.get(k); if (v != null) headers[k] = v; }
+        q.reply({ status: res.status, headers, body: await res.text() });
+      } catch (e) {
+        q.reply({ status: 0, error: e.name === 'AbortError' ? 'the shop took too long to answer' : String(e.message || e) });
+      } finally {
+        storeBusy = false;
+        storeNext();
+      }
+    })();
+  }
+  // Whether the Browse store is on screen: its tab chosen, the panel not hidden, this browser tab visible.
+  // Sent to the store page when it changes, so it reads nothing of its own while it can't be seen.
+  let storeShown = null;
+  function tellStoreShown() {
+    const w = storeFrame?.contentWindow;
+    if (!w) return;
+    const on = !!ui?.store && !ui.store.hidden && !minimized && document.visibilityState === 'visible';
+    if (on === storeShown) return;
+    const origin = finders.get(w);
+    if (origin && tell(w, origin, { type: 'shown', on })) storeShown = on;
   }
 
   addEventListener('message', (e) => {
@@ -1664,7 +1706,9 @@
     if (d.type === 'hello') {
       tell(e.source, e.origin, { type: 'hello', reply: true });
       sendLive([e.source, e.origin]);
+      if (storeFrame && e.source === storeFrame.contentWindow) { storeShown = null; tellStoreShown(); }
     } else if (d.type === 'fetch') proxyFetch(e.source, e.origin, d);
+    else if (d.type === 'cancel') storeQueue = storeQueue.filter((q) => !(q.w === e.source && q.id === d.id));
   });
 
   // Last resort when the Browse store tab can't show the page: open it in a tab of its own.
@@ -2317,6 +2361,7 @@
     applyLayout();
     if (!min) restoreFeedPlace();
     render();
+    tellStoreShown();
   }
   function showTab(tab, initial = false) {
     if (!ui) return;
@@ -2332,6 +2377,7 @@
     if (tab === 'feed') restoreFeedPlace();
     if (tab === 'store') openStore();
     render();
+    tellStoreShown();
   }
 
   // ---------- rendering ----------
@@ -2954,7 +3000,7 @@
     location.reload();
   }
   setInterval(() => { catchUp('timer was delayed: tab frozen or computer asleep'); maybeReload(); }, 30000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { catchUp('tab was in the background'); render(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { catchUp('tab was in the background'); render(); } tellStoreShown(); });
   document.addEventListener('resume', () => catchUp('Chrome had frozen the tab'));
   addEventListener('pageshow', (e) => { if (e.persisted) catchUp('page was restored from the back/forward cache'); });
   addEventListener('online', () => {

@@ -1,0 +1,13 @@
+{
+  "name": "bfa-browser-tests",
+  "private": true,
+  "description": "Development-only browser tests for the live Browse store (specs/004-live-browse-store). Never loaded by the page or the watcher.",
+  "scripts": {
+    "test": "playwright test --project=stand-in --grep-invert @long",
+    "test:all": "playwright test --project=stand-in",
+    "test:real": "playwright test --project=real-shop"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2"
+  }
+}

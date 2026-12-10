@@ -169,6 +169,9 @@ h2{font-size:22px;font-weight:800;font-stretch:112%;letter-spacing:-.01em;margin
 .b{font-size:11.5px;font-weight:600;padding:2px 7px;border-radius:999px;background:var(--soft);color:var(--muted)}
 .b.new{background:var(--goodbg);color:var(--good)}
 .b.flag{background:var(--badbg);color:var(--bad)}
+.b.sold{background:var(--ink);color:var(--surface)}
+.chk{margin:8px 0 0;font-size:13px;color:var(--muted)}
+.card.sold .ph img,.card.sold .ph .noimg{opacity:.45;filter:grayscale(1)}
 .more{display:block;margin:24px auto 0;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:10px 22px;font-weight:600;cursor:pointer}
 .empty{grid-column:1/-1;background:var(--surface);border:1px dashed var(--line);border-radius:12px;padding:40px 20px;text-align:center;color:var(--muted)}
 .empty button{margin-top:10px}
@@ -365,7 +368,7 @@ footer p{max-width:80ch;margin:0 0 8px}
   </div>
 </main>
 <footer>
-  <p>Source: BuyFromAuction’s full in-stock export from 23 October 2026, covering items priced ₹100 to ₹45,500. Identical listings at the same price are grouped and shown as units. Discounts are measured against the site’s own regular price.</p>
+  <p id="srcNote">Source: BuyFromAuction’s full in-stock export from 23 October 2026, covering items priced ₹100 to ₹45,500. Identical listings at the same price are grouped and shown as units. Discounts are measured against the site’s own regular price.</p>
   <p>Market prices were checked on 19–20 October 2026 and haven’t been rechecked since from the linked stores and price trackers. They move often, and auction stock may not carry the brand warranty, so confirm both before buying. Categories come from keywords in each title, so a few items may sit in the wrong group. Saved items stay in this browser only.</p>
 </footer>
 
@@ -507,8 +510,10 @@ const IDB={open(){return new Promise((res,rej)=>{const r=indexedDB.open("bfa-fin
   async get(k){const db=await this.open();return new Promise((res,rej)=>{const q=db.transaction("kv").objectStore("kv").get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})},
   async set(k,v){const db=await this.open();return new Promise((res,rej)=>{const tx=db.transaction("kv","readwrite");tx.objectStore("kv").put(v,k);tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error)})},
   async del(k){const db=await this.open();return new Promise((res,rej)=>{const tx=db.transaction("kv","readwrite");tx.objectStore("kv").delete(k);tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error)})}};
-const pack=list=>list.map(x=>[x.t,x.s,x.r,x.c,x.u,x.img,x.n,x.f?1:0,x.pub,x.e,x.us.length>1?x.us.filter(u=>u!==x.u):0,x.upd?1:0]);
-const unpack=rows=>finish(rows.map(([t,s,r,c,u,img,n,f,pub,e,ex,upd])=>({t,s,r,c,u,us:[u,...(ex||[])],img,f:!!f,pub,e,upd:!!upd})));
+const pack=list=>list.map(x=>{const ord=[x.u,...x.us.filter(u=>u!==x.u)],ids=ord.map(u=>x.ids&&x.ids[x.us.indexOf(u)]||0);
+  return [x.t,x.s,x.r,x.c,x.u,x.img,x.n,x.f?1:0,x.pub,x.e,x.us.length>1?x.us.filter(u=>u!==x.u):0,x.upd?1:0,ids.some(Boolean)?ids:0,x.fs||0,x.ck||0]});
+const unpack=rows=>finish(rows.map(([t,s,r,c,u,img,n,f,pub,e,ex,upd,ids,fs,ck])=>{const us=[u,...(ex||[])];
+  return {t,s,r,c,u,us,ids:Array.isArray(ids)&&ids.length===us.length?ids.map(v=>Number(v)||0):us.map(()=>0),img,f:!!f,pub,e,upd:!!upd,fs:Number(fs)||0,ck:Number(ck)||0}}));
 const TIERS=[{id:"t60",label:"60%",name:"60% off",test:x=>x.disc>=58},{id:"t50",label:"~50%",name:"About 50% off",test:x=>x.disc>=45&&x.disc<58},{id:"t40",label:"35–40%",name:"35–40% off",test:x=>x.disc<45}];
 const PRESETS=[["Under ₹500",0,500],["₹500–2,000",500,2000],["₹2,000–10,000",2000,10000],["₹10,000+",10000,Infinity]];
 const VL={strong:"Strong deal",good:"Good deal",check:"Check first",no:"Not a deal"},VO={strong:0,good:1,check:2,no:3};
@@ -529,14 +534,15 @@ const isPL=x=>x.pl??(x.pl=PLRX.test(x.t));
 let imgOK=null; // null unknown, true/false after probe
 let cur=[];
 
-function setSub(){const ls=syncState().lastAt||"";
-  const t=ls?`Synced with BuyFromAuction ${new Date(ls).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}`:SRC.kind==="builtin"?`BuyFromAuction in-stock list, updated ${fmtD(SRC.asOf)} 2026`:(SRC.deltas&&SRC.deltas.length?`Your list, last updated ${SRC.deltas[SRC.deltas.length-1].loaded} with ${SRC.deltas[SRC.deltas.length-1].name}`:`From your file ${SRC.name}`);
+function setSub(){if(live.mode!=="off"){$("sub").textContent=liveSubText();liveSrcNote(liveLv());return}liveSrcNote(false);
+  const ls=syncState().lastAt||"";
+  const t=SRC.kind==="live"&&SRC.fullAt?`Your live list, last read in full from BuyFromAuction ${fmtDT(new Date(SRC.fullAt).toISOString())}`:ls?`Synced with BuyFromAuction ${new Date(ls).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}`:SRC.kind==="builtin"?`BuyFromAuction in-stock list, updated ${fmtD(SRC.asOf)} 2026`:(SRC.deltas&&SRC.deltas.length?`Your list, last updated ${SRC.deltas[SRC.deltas.length-1].loaded} with ${SRC.deltas[SRC.deltas.length-1].name}`:`From your file ${SRC.name}`);
   $("sub").textContent=t+(watchOn()?" · Deal watcher connected":"")}
 
 /* image helpers */
 function imgTag(x){
   if(!x.img||x.imgFail||imgOK===false)return noImg(x);
-  return `<img src="${esc(x.img)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="imgFail(this,${x.i},0)">`;
+  return `<img src="${esc(x.img)}" alt="" loading="lazy" decoding="async" referrerpolicy="${IMG_REF}" onerror="imgFail(this,${x.i},0)">`;
 }
 function imgFail(el,i,mode){const x=items[i];if(x)x.imgFail=true;
   if(mode===2){el.remove();return}
@@ -548,37 +554,37 @@ function stk(x,cls=""){return `<span class="stk ${x.disc>=58?"t60":""} ${cls}" a
 
 /* categories */
 function buildCats(){
-  const counts={};items.forEach(x=>counts[x.c]=(counts[x.c]||0)+1);
+  const L=items.filter(x=>!x.sold),counts={};L.forEach(x=>counts[x.c]=(counts[x.c]||0)+1);
   const list=Object.entries(counts).sort((a,b)=>a[0]==="Other"?1:b[0]==="Other"?-1:b[1]-a[1]);
-  $("cats").innerHTML=[["",items.length,"All"],...list.map(([c,n])=>[c,n,c])].map(([c,n,l])=>`<button class="cat" type="button" data-cat="${esc(c)}" aria-pressed="${st.cat===c}">${esc(l)}<span class="c">${n.toLocaleString("en-IN")}</span></button>`).join("");
+  $("cats").innerHTML=[["",L.length,"All"],...list.map(([c,n])=>[c,n,c])].map(([c,n,l])=>`<button class="cat" type="button" data-cat="${esc(c)}" aria-pressed="${st.cat===c}">${esc(l)}<span class="c">${n.toLocaleString("en-IN")}</span></button>`).join("");
 }
 $("cats").addEventListener("click",e=>{const b=e.target.closest(".cat");if(!b)return;st.cat=b.dataset.cat;buildCats();render(true)});
 
 /* filters */
 const hasPhoto=x=>!!x.img&&!x.imgFail;
-function buildPhotoOpts(){const w=items.filter(hasPhoto).length,o=items.length-w;
-  $("photoOpts").innerHTML=[["any","Any",items.length],["yes","With a photo",w],["no","Without a photo",o]].map(([v,l,n])=>`<label class="opt"><input type="radio" name="photo" value="${v}" ${st.photo===v?"checked":""}> ${l}<span class="c">${n.toLocaleString("en-IN")}</span></label>`).join("")}
+function buildPhotoOpts(){const L=items.filter(x=>!x.sold),w=L.filter(hasPhoto).length,o=L.length-w;
+  $("photoOpts").innerHTML=[["any","Any",L.length],["yes","With a photo",w],["no","Without a photo",o]].map(([v,l,n])=>`<label class="opt"><input type="radio" name="photo" value="${v}" ${st.photo===v?"checked":""}> ${l}<span class="c">${n.toLocaleString("en-IN")}</span></label>`).join("")}
 function buildDateOpts(){
   $("dFrom").closest(".fg").hidden=!MAXD;
   ["dFrom","dTo"].forEach(id=>{$(id).min=MIND;$(id).max=MAXD});$("dFrom").value=st.dfrom;$("dTo").value=st.dto;
   const P=[["Newest day",1],["Last 3 days",3],["Last 7 days",7],["Last 30 days",30]];
   $("dPresets").innerHTML=MAXD?P.map(([l,n])=>{const f=addDays(MAXD,-(n-1));return `<button type="button" data-d="${n}" aria-pressed="${st.dfrom===f&&st.dto===MAXD}">${l}</button>`}).join(""):"";
 }
-function buildFilters(){
-  $("discOpts").innerHTML=TIERS.map(T=>`<label class="opt"><input type="checkbox" data-tier="${T.id}" ${st.tiers.has(T.id)?"checked":""}><span class="dchip" style="background:${T.id==="t60"?"var(--sticker)":"var(--soft)"};color:${T.id==="t60"?"var(--sticker-ink)":"var(--ink)"}">${T.label}</span> off<span class="c">${items.filter(T.test).length.toLocaleString("en-IN")}</span></label>`).join("");
+function buildFilters(){const L=items.filter(x=>!x.sold);
+  $("discOpts").innerHTML=TIERS.map(T=>`<label class="opt"><input type="checkbox" data-tier="${T.id}" ${st.tiers.has(T.id)?"checked":""}><span class="dchip" style="background:${T.id==="t60"?"var(--sticker)":"var(--soft)"};color:${T.id==="t60"?"var(--sticker-ink)":"var(--ink)"}">${T.label}</span> off<span class="c">${L.filter(T.test).length.toLocaleString("en-IN")}</span></label>`).join("");
   $("presets").innerHTML=PRESETS.map(([l,a,b],i)=>`<button type="button" data-p="${i}" aria-pressed="${st.pmin===a&&st.pmax===b}">${l}</button>`).join("");
-  $("cMk").textContent=items.filter(x=>x.e>=0).length;
+  $("cMk").textContent=L.filter(x=>x.e>=0).length;
   buildPhotoOpts();buildDateOpts();buildBrandOpts();
-  {const nu=items.filter(x=>x.upd).length;$("updOpt").hidden=!nu;$("cUpd").textContent=nu.toLocaleString("en-IN");$("fUpd").checked=st.upd}
-  $("cUnits").textContent=items.filter(x=>x.n>1).length.toLocaleString("en-IN");
+  {const nu=L.filter(x=>x.upd).length;$("updOpt").hidden=!nu;$("cUpd").textContent=nu.toLocaleString("en-IN");$("fUpd").checked=st.upd}
+  $("cUnits").textContent=L.filter(x=>x.n>1).length.toLocaleString("en-IN");
 }
 $("discOpts").addEventListener("change",e=>{const t=e.target.dataset.tier;if(!t)return;e.target.checked?st.tiers.add(t):st.tiers.delete(t);render(true)});
 $("presets").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const [,a,c]=PRESETS[+b.dataset.p];
   if(st.pmin===a&&st.pmax===c){st.pmin=st.pmax=null}else{st.pmin=a;st.pmax=c}
   $("pmin").value=st.pmin??"";$("pmax").value=st.pmax===Infinity||st.pmax==null?"":st.pmax;buildFilters();render(true)});
 ["pmin","pmax"].forEach(id=>$(id).addEventListener("input",()=>{const a=parseFloat($("pmin").value),b=parseFloat($("pmax").value);st.pmin=isNaN(a)?null:a;st.pmax=isNaN(b)?null:b;buildFilters();render(true)}));
-function buildBrandOpts(){const p=items.filter(isPL).length;
-  $("brandOpts").innerHTML=[["any","Any",items.length],["pl","Private Label only",p],["brand","Named brands only",items.length-p]].map(([v,l,n])=>`<label class="opt"><input type="radio" name="brand" value="${v}" ${st.brand===v?"checked":""}> ${l}<span class="c">${n.toLocaleString("en-IN")}</span></label>`).join("")}
+function buildBrandOpts(){const L=items.filter(x=>!x.sold),p=L.filter(isPL).length;
+  $("brandOpts").innerHTML=[["any","Any",L.length],["pl","Private Label only",p],["brand","Named brands only",L.length-p]].map(([v,l,n])=>`<label class="opt"><input type="radio" name="brand" value="${v}" ${st.brand===v?"checked":""}> ${l}<span class="c">${n.toLocaleString("en-IN")}</span></label>`).join("")}
 $("brandOpts").addEventListener("change",e=>{if(e.target.name==="brand"){st.brand=e.target.value;render(true)}});
 $("photoOpts").addEventListener("change",e=>{if(e.target.name==="photo"){st.photo=e.target.value;render(true)}});
 ["dFrom","dTo"].forEach(id=>$(id).addEventListener("change",()=>{st.dfrom=$("dFrom").value;st.dto=$("dTo").value;if(st.dfrom&&st.dto&&st.dfrom>st.dto){[st.dfrom,st.dto]=[st.dto,st.dfrom]}buildDateOpts();render(true)}));
@@ -595,18 +601,19 @@ $("home").onclick=e=>{e.preventDefault();clearAll()};
 function clearAll(){Object.assign(st,{q:"",cat:"",tiers:new Set(),pmin:null,pmax:null,dfrom:"",dto:"",photo:"any",brand:"any",mk:false,units:false,hide:false,savedOnly:false,upd:false});
   $("q").value="";$("pmin").value="";$("pmax").value="";["fMk","fUnits","fHide"].forEach(i=>$(i).checked=false);buildCats();buildFilters();render(true)}
 
-function filtered(){
-  const T=[...st.tiers].map(id=>TIERS.find(t=>t.id===id));
-  return items.filter(x=>(!st.q||x.lt.includes(st.q))&&(!st.cat||x.c===st.cat)&&(!T.length||T.some(t=>t.test(x)))
-    &&(st.pmin==null||x.s>=st.pmin)&&(st.pmax==null||x.s<=st.pmax)&&(!st.mk||x.e>=0)&&(!st.dfrom||(x.pub&&x.pub>=st.dfrom))&&(!st.dto||(x.pub&&x.pub<=st.dto))&&(st.photo==="any"||(st.photo==="yes")===hasPhoto(x))&&(st.brand==="any"||(st.brand==="pl")===isPL(x))&&(!st.units||x.n>1)&&(!st.upd||x.upd)&&(!st.hide||!x.f)&&(!st.savedOnly||saved.has(keyOf(x))));
+// One group against the current search and filters; sold groups never fit (they leave at the next redraw).
+function fits(x,T=[...st.tiers].map(id=>TIERS.find(t=>t.id===id))){
+  return !x.sold&&(!st.q||x.lt.includes(st.q))&&(!st.cat||x.c===st.cat)&&(!T.length||T.some(t=>t.test(x)))
+    &&(st.pmin==null||x.s>=st.pmin)&&(st.pmax==null||x.s<=st.pmax)&&(!st.mk||x.e>=0)&&(!st.dfrom||(x.pub&&x.pub>=st.dfrom))&&(!st.dto||(x.pub&&x.pub<=st.dto))&&(st.photo==="any"||(st.photo==="yes")===hasPhoto(x))&&(st.brand==="any"||(st.brand==="pl")===isPL(x))&&(!st.units||x.n>1)&&(!st.upd||x.upd)&&(!st.hide||!x.f)&&(!st.savedOnly||saved.has(keyOf(x)));
 }
+function filtered(){const T=[...st.tiers].map(id=>TIERS.find(t=>t.id===id));return items.filter(x=>fits(x,T))}
 function activeChips(){
   const c=[];
   if(st.q)c.push(["q",`“${st.q}”`]);
   if(st.cat)c.push(["cat",st.cat]);
   st.tiers.forEach(id=>c.push(["tier:"+id,TIERS.find(t=>t.id===id).name]));
   if(st.pmin!=null||st.pmax!=null)c.push(["price",st.pmax==null||st.pmax===Infinity?`From ${inr(st.pmin||0)}`:`${inr(st.pmin||0)} to ${inr(st.pmax)}`]);
-  if(st.mk)c.push(["mk","Market-checked"]);if(st.dfrom||st.dto)c.push(["date",st.dfrom&&st.dto?(st.dfrom===st.dto?`Added ${fmtD(st.dfrom)}`:`Added ${fmtD(st.dfrom)} to ${fmtD(st.dto)}`):st.dfrom?`Added from ${fmtD(st.dfrom)}`:`Added until ${fmtD(st.dto)}`]);if(st.photo!=="any")c.push(["photo",st.photo==="yes"?"With a photo":"Without a photo"]);if(st.brand!=="any")c.push(["brand",st.brand==="pl"?"Private Label only":"Named brands only"]);if(st.units)c.push(["units","Several units"]);if(st.upd)c.push(["upd","Added in the last update"]);if(st.hide)c.push(["hide","No condition notes"]);if(st.savedOnly)c.push(["saved","Saved items"]);
+  if(st.mk)c.push(["mk","Market-checked"]);if(st.dfrom||st.dto)c.push(["date",st.dfrom&&st.dto?(st.dfrom===st.dto?`Added ${fmtD(st.dfrom)}`:`Added ${fmtD(st.dfrom)} to ${fmtD(st.dto)}`):st.dfrom?`Added from ${fmtD(st.dfrom)}`:`Added until ${fmtD(st.dto)}`]);if(st.photo!=="any")c.push(["photo",st.photo==="yes"?"With a photo":"Without a photo"]);if(st.brand!=="any")c.push(["brand",st.brand==="pl"?"Private Label only":"Named brands only"]);if(st.units)c.push(["units","Several units"]);if(st.upd)c.push(["upd",liveLbl("filter")]);if(st.hide)c.push(["hide","No condition notes"]);if(st.savedOnly)c.push(["saved","Saved items"]);
   $("active").innerHTML=c.length?c.map(([k,l])=>`<button class="achip" type="button" data-k="${esc(k)}" aria-label="Remove filter: ${esc(l)}">${esc(l)} <span aria-hidden="true">×</span></button>`).join("")+`<button class="clearall" type="button" data-k="all">Clear all</button>`:"";
 }
 $("active").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const k=b.dataset.k;
@@ -618,7 +625,7 @@ $("active").addEventListener("click",e=>{const b=e.target.closest("button");if(!
 
 function cardHTML(x){
   const e=x.e>=0?ENR[x.e]:null,sv=saved.has(keyOf(x));
-  return `<article class="card" data-i="${x.i}">
+  return `<article class="card${x.sold?" sold":""}" data-i="${x.i}">
   <button class="ph" type="button" data-open="${x.i}" aria-label="View details: ${esc(x.t)}">${imgTag(x)}${stk(x)}</button>
   <button class="heart" type="button" data-save="${x.i}" aria-pressed="${sv}" aria-label="${sv?"Remove from saved":"Save item"}">${HEART}</button>
   <div class="cb">
@@ -626,11 +633,13 @@ function cardHTML(x){
     ${specRow(x)}
     <div class="pr"><b>${inr(x.s)}</b><s>${inr(x.r)}</s></div>
     <div class="sv">You save ${inr(x.save)}</div>
-    <div class="bd">${e?`<span class="v ${e.v}">${VL[e.v]}</span>`:""}${x.upd?`<span class="b upd">Just added</span>`:""}${x.isNew?`<span class="b new">New</span>`:""}${x.n>1?`<span class="b">${x.n} units</span>`:""}${x.f?`<span class="b flag">Condition note</span>`:""}</div>
+    <div class="bd">${x.sold?`<span class="b sold">Sold out</span>`:""}${e?`<span class="v ${e.v}">${VL[e.v]}</span>`:""}${x.upd?`<span class="b upd">${liveLbl("badge")}</span>`:""}${x.isNew?`<span class="b new">New</span>`:""}${x.n>1?`<span class="b">${x.n} units</span>`:""}${x.f?`<span class="b flag">Condition note</span>`:""}</div>
   </div></article>`;
 }
 function render(reset){
   if(reset)st.shown=PAGE;
+  if(reset&&items.some(x=>x.sold)){items=items.filter(x=>!x.sold);items.forEach((x,i)=>x.i=i);liveIndex()}
+  liveOnRender(reset);
   cur=filtered();
   const g=x=>x.e>=0?x.gap:-999;
   const cmp={disc:(a,b)=>b.disc-a.disc||b.save-a.save,save:(a,b)=>b.save-a.save,mkt:(a,b)=>g(b)-g(a)||b.disc-a.disc,new:(a,b)=>b.pub.localeCompare(a.pub)||b.disc-a.disc,plo:(a,b)=>a.s-b.s,phi:(a,b)=>b.s-a.s}[st.sort];
@@ -655,8 +664,8 @@ document.addEventListener("click",e=>{const s=e.target.closest("[data-save]");if
 
 /* market rail */
 function buildRail(){
-  const rows=ENR.map((e,i)=>({e,it:items.filter(x=>x.e===i).sort((a,b)=>b.n-a.n)[0]})).filter(r=>r.it).sort((a,b)=>VO[a.e.v]-VO[b.e.v]||b.it.gap-a.it.gap);
-  $("rail").closest("section").hidden=!rows.length;$("rail").innerHTML=rows.map(({e,it})=>`<button class="mcard" type="button" data-open="${it.i}"><span class="mph" data-l="${esc(e.name.charAt(0))}">${it.img&&!it.imgFail&&imgOK!==false?`<img src="${esc(it.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="imgFail(this,${it.i},2)">`:""}</span>
+  const rows=ENR.map((e,i)=>({e,it:items.filter(x=>x.e===i&&!x.sold).sort((a,b)=>b.n-a.n)[0]})).filter(r=>r.it).sort((a,b)=>VO[a.e.v]-VO[b.e.v]||b.it.gap-a.it.gap);
+  $("rail").closest("section").hidden=!rows.length;$("rail").innerHTML=rows.map(({e,it})=>`<button class="mcard" type="button" data-open="${it.i}"><span class="mph" data-l="${esc(e.name.charAt(0))}">${it.img&&!it.imgFail&&imgOK!==false?`<img src="${esc(it.img)}" alt="" loading="lazy" referrerpolicy="${IMG_REF}" onerror="imgFail(this,${it.i},2)">`:""}</span>
   <span class="mtx"><span class="nm">${esc(e.name)}</span><span class="nums"><b>${inr(it.s)}</b> here, ${inr(e.m)} online</span><span class="v ${e.v}">${VL[e.v]}${it.gap>=0?`, ${it.gap}% below`:`, ${Math.abs(it.gap)}% above`}</span></span></button>`).join("");
 }
 
@@ -784,14 +793,15 @@ function aiHTML(x,r){const s=v=>esc(String(v||"").slice(0,300));
   <p class="sm">Identified by Claude from the listing title only, so it may not be an exact match.</p></div>`}
 /* drawer */
 let lastFocus=null;
-function similar(x){return items.filter(y=>y.c===x.c&&y.i!==x.i&&x.c!=="Other").sort((a,b)=>Math.abs(Math.log(a.s/x.s))-Math.abs(Math.log(b.s/x.s))||b.disc-a.disc).slice(0,6)}
+function similar(x){return items.filter(y=>!y.sold&&y.c===x.c&&y.i!==x.i&&x.c!=="Other").sort((a,b)=>Math.abs(Math.log(a.s/x.s))-Math.abs(Math.log(b.s/x.s))||b.disc-a.disc).slice(0,6)}
 function openItem(i,from){
   const x=items[i],e=x.e>=0?ENR[x.e]:null,sv=saved.has(keyOf(x));
   lastFocus=from||document.activeElement;
   $("dBody").innerHTML=`
-  <div class="dimg">${x.img&&!x.imgFail&&imgOK!==false?`<img src="${esc(x.img)}" alt="${esc(x.t)}" referrerpolicy="no-referrer" onerror="imgFail(this,${x.i},1)">`:`<div class="noimg" style="position:absolute;inset:0;display:grid;place-items:center;color:#6B7684"><span><b style="display:block;color:#3C4654">${esc(x.c)}</b>${x.img?"The photo is on the listing page":"This listing has no photo"}<br><a href="https://www.google.com/search?tbm=isch&q=${enc(cleanQ(x.t))}" target="_blank" rel="noopener" style="display:inline-block;margin-top:8px;font-weight:700">Find photos online</a></span></div>`}${stk(x)}</div>
+  <div class="dimg">${x.img&&!x.imgFail&&imgOK!==false?`<img src="${esc(x.img)}" alt="${esc(x.t)}" referrerpolicy="${IMG_REF}" onerror="imgFail(this,${x.i},1)">`:`<div class="noimg" style="position:absolute;inset:0;display:grid;place-items:center;color:#6B7684"><span><b style="display:block;color:#3C4654">${esc(x.c)}</b>${x.img?"The photo is on the listing page":"This listing has no photo"}<br><a href="https://www.google.com/search?tbm=isch&q=${enc(cleanQ(x.t))}" target="_blank" rel="noopener" style="display:inline-block;margin-top:8px;font-weight:700">Find photos online</a></span></div>`}${stk(x)}</div>
   <h2 class="dtitle" id="dTitle">${esc(x.t)}</h2>
-  <div class="dmeta"><span class="b">${esc(x.c)}</span><span class="b">Added ${fmtD(x.pub)}</span>${x.upd?`<span class="b upd">Added in the last update</span>`:""}${x.isNew?`<span class="b new">New this week</span>`:""}${x.n>1?`<span class="b">${x.n} units listed</span>`:""}${x.f?`<span class="b flag">Title mentions a condition issue</span>`:""}</div>
+  <div class="dmeta">${x.sold?`<span class="b sold">Sold out</span>`:""}<span class="b">${esc(x.c)}</span><span class="b">Added ${fmtD(x.pub)}</span>${x.upd?`<span class="b upd">${liveLbl("filter")}</span>`:""}${x.isNew?`<span class="b new">New this week</span>`:""}${x.n>1?`<span class="b">${x.n} units listed</span>`:""}${x.f?`<span class="b flag">Title mentions a condition issue</span>`:""}</div>
+  ${live.mode!=="off"?`<p class="chk" id="dCheck" role="status">${esc(liveCheckLine(x))}</p>`:""}
   <div class="dprice"><b>${inr(x.s)}</b><s>${inr(x.r)}</s><span class="sv">You save ${inr(x.save)} (${x.disc}%)</span></div>
   ${specTable(x)}
   <div class="acts">
@@ -804,12 +814,13 @@ function openItem(i,from){
     <p>Online price: ${esc(e.sl)}. <a href="${esc(e.su)}" target="_blank" rel="noopener">See the source</a></p></div>`:""}
   ${findHTML(x)}
   <details class="live" id="live"><summary>Live listing</summary><div class="framewrap" id="fw"></div></details>
-  ${(()=>{const s=similar(x);return s.length?`<div class="sim"><h3>Similar items in ${esc(x.c)}</h3><div class="simlist">${s.map(y=>`<button class="simi" type="button" data-open="${y.i}"><div class="sp">${y.img&&!y.imgFail&&imgOK!==false?`<img src="${esc(y.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="imgFail(this,${y.i},2)">`:""}</div><div class="st">${esc(y.t)}</div><div class="spr">${inr(y.s)} <span style="font-weight:600;color:var(--muted)">${y.disc}% off</span></div></button>`).join("")}</div></div>`:""})()}`;
+  ${(()=>{const s=similar(x);return s.length?`<div class="sim"><h3>Similar items in ${esc(x.c)}</h3><div class="simlist">${s.map(y=>`<button class="simi" type="button" data-open="${y.i}"><div class="sp">${y.img&&!y.imgFail&&imgOK!==false?`<img src="${esc(y.img)}" alt="" loading="lazy" referrerpolicy="${IMG_REF}" onerror="imgFail(this,${y.i},2)">`:""}</div><div class="st">${esc(y.t)}</div><div class="spr">${inr(y.s)} <span style="font-weight:600;color:var(--muted)">${y.disc}% off</span></div></button>`).join("")}</div></div>`:""})()}`;
   $("live").addEventListener("toggle",ev=>{const fw=$("fw");if(ev.target.open&&!fw.firstChild){
     if(imgOK===false){fw.innerHTML=`<p class="framenote">This hosted page can’t show other websites inside it. Use “Open listing in a new tab” instead.</p>`;return}
     fw.innerHTML=`<iframe src="${esc(x.u)}" title="Listing: ${esc(x.t)}" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe><p class="framenote">If this stays blank, the shop doesn’t allow its pages to be shown inside other sites. Open the listing in a new tab instead.</p>`;
     $("drawer").classList.add("wide")}});
   if(SAMPLE)runAI(i,false);
+  liveOpened(x);
   $("dBody").scrollTop=0;
   $("drawer").classList.remove("wide");
   $("drawer").classList.add("on");$("drawer").setAttribute("aria-hidden","false");$("scrim").classList.add("on");
@@ -829,11 +840,15 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape"){if(!$("syncPop").hi
     if(e.shiftKey&&document.activeElement===f[0]){e.preventDefault();f[f.length-1].focus()}else if(!e.shiftKey&&document.activeElement===f[f.length-1]){e.preventDefault();f[0].focus()}}});
 
 /* probe whether this page may load photos from the shop */
-function probe(){const first=items.find(x=>x.img);if(!first){imgOK=false;return}
-  const im=new Image();let done=false;
-  const fin=ok=>{if(done)return;done=true;imgOK=ok;if(!ok){render(false);buildRail()}};
-  im.onload=()=>fin(true);im.onerror=()=>fin(false);setTimeout(()=>fin(im.complete&&im.naturalWidth>0),8000);
-  im.referrerPolicy="no-referrer";im.src=first.img;}
+// Up to three of the newest pictures: photos are turned off only if none of them loads (one missing or refused
+// picture used to turn off every photo). Inside Browse store pictures are asked for as the shop's own pages ask.
+function probe(){const pick=items.filter(x=>x.img&&!x.sold).sort((a,b)=>(b.pub||"").localeCompare(a.pub||"")).slice(0,3);
+  if(!pick.length){imgOK=false;return}
+  const was=imgOK;let left=pick.length,done=false;
+  const fin=ok=>{if(done)return;if(!ok&&--left>0)return;done=true;imgOK=ok;if(ok!==was&&was!==null||!ok){render(false);buildRail()}};
+  for(const x of pick){const im=new Image();let one=false;const end=ok=>{if(!one){one=true;fin(ok)}};
+    im.onload=()=>end(im.naturalWidth>0);im.onerror=()=>end(false);setTimeout(()=>end(im.complete&&im.naturalWidth>0),8000);
+    im.referrerPolicy=IMG_REF;im.src=x.img}}
 
 /* data source */
 function setItems(list,src,showUpd){items=list;SRC=src;closeAll();
@@ -896,6 +911,9 @@ const SHOP={origin:"https://buyfromauction.in",minPrice:50,maxPrice:159300};
 // Shown in the Deal watcher's "Browse store" tab, this page runs on the shop's own address, so Sync reads it directly.
 // (There location is about:srcdoc, whose location.origin is "null"; self.origin is the page's real origin.)
 const PAGE_ORIGIN=self.origin||location.origin,ON_SHOP=/^https:\/\/(www\.)?buyfromauction\.in$/.test(PAGE_ORIGIN);
+// Pictures: on the shop's own address (Browse store) they are asked for as the shop's pages ask, with the normal
+// referrer; the shop refuses pictures asked for without one. Elsewhere (GitHub Pages) as before.
+const IMG_REF=ON_SHOP?"strict-origin-when-cross-origin":"no-referrer";
 const SHOP_URL=`${SHOP.origin}/shop/?min_price=${SHOP.minPrice}&max_price=${SHOP.maxPrice}&filter_stock_status=instock`;
 const SYNC_KEY="bfa-sync";
 let syncCtl=null,syncBusy=false,syncMode="new";
@@ -905,7 +923,10 @@ function syncState(){try{const v=JSON.parse(localStorage.getItem(SYNC_KEY)||"{}"
 function setSyncState(p){try{const cur=syncState();localStorage.setItem(SYNC_KEY,JSON.stringify(Object.assign(cur,p,{bv:BUILTIN.asOf||cur.bv||""})))}catch(e){}}
 const fmtDT=iso=>{const d=new Date(iso);if(isNaN(d))return "";return d.toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})};
 function syncSince(){const s=syncState();if(s.lastAt)return new Date(Date.parse(s.lastAt)-15*60e3).toISOString();return MAXD?`${MAXD}T00:00:00Z`:""}
-function syncInfo(){const s=syncState(),via=!ON_SHOP&&watchOn();
+function syncInfo(){const s=syncState(),via=!ON_SHOP&&watchOn(),lv=liveLv();
+  $("syncFull").textContent=lv?"Re-read the whole shop now":"Full refresh";$("syncNew").hidden=lv;
+  if(lv){$("syncInfo").innerHTML=`Live: the list keeps itself up to date with the shop. ${live.fullAt?`Last full read ${esc(fmtDT(new Date(live.fullAt).toISOString()))}.`:"No full read yet."}`;
+    $("syncFull").classList.add("pri");$("syncNew").classList.remove("pri");$("bridge").hidden=true;$("syncMissing").hidden=true;$("syncFull").disabled=!!live.reading;return}
   $("syncInfo").innerHTML=(s.lastAt?`Last synced <b>${esc(fmtDT(s.lastAt))}</b> (${esc(s.lastMode==="full"?"full refresh":"new items")}).`:`Not synced yet. The first time, run a <b>Full refresh</b> so the list covers the whole shop filter.`)+` Shop filter: in stock, ₹${SHOP.minPrice.toLocaleString("en-IN")} to ₹${SHOP.maxPrice.toLocaleString("en-IN")}.`
     +(ON_SHOP?` Running inside the Deal watcher, so Sync reads the shop directly.`:via?` <b>Connected to your Deal watcher tab</b>, so syncs read the shop through it and no bookmark is needed.`:"");
   $("syncFull").classList.toggle("pri",!s.lastAt);$("syncNew").classList.toggle("pri",!!s.lastAt);
@@ -917,6 +938,7 @@ function bookmarkHref(){const src=new URL("bfa-sync.js",document.baseURI).href;
 function syncProgress(p){const pct=p.total?Math.round(100*p.done/p.total):0;$("syncBar").style.width=pct+"%";$("syncStatus").textContent=`${p.phase}${p.total>1?` (${p.done} of ${p.total})`:""}…`}
 function syncBusyUI(on,msg){syncBusy=on;$("syncProg").hidden=!on&&!msg;$("syncCancel").hidden=!on;if(msg!=null)$("syncStatus").textContent=msg;if(!on)$("syncBar").style.width=msg?"100%":"0";syncInfo()}
 async function startSync(mode){
+  if(liveLv()&&mode==="full"){liveFullRead(true);return}
   if(syncBusy||!window.BFASync)return;syncMode=mode;
   const since=mode==="new"?syncSince():"";if(mode==="new"&&!since){mode=syncMode="full"}
   const s=syncState(),via=!ON_SHOP&&watchOn();
@@ -951,12 +973,12 @@ function cleanSyncRows(rows){const out=[];
     const t=String(r.t||"").replace(/\s+/g," ").trim().slice(0,300),s=Math.round(Number(r.s)),rg=Math.round(Number(r.r)),u=String(r.u||"");
     if(!t||!(s>0)||!(rg>0)||!/^https:\/\/(www\.)?buyfromauction\.in\//.test(u))continue;
     const img=/^https:\/\/[^\s"'<>]+$/.test(String(r.img||""))?String(r.img):"";const pub=/^\d{4}-\d{2}-\d{2}/.test(String(r.pub||""))?String(r.pub).slice(0,10):"";
-    out.push({t,s,r:Math.max(rg,s),u,img,pub})}
+    const id=Number(r.id);out.push({id:Number.isSafeInteger(id)&&id>0?id:0,t,s,r:Math.max(rg,s),u,img,pub})}
   return out}
 function groupSyncRows(rows){const groups=new Map(),seen=new Set();
   for(const x of rows){if(seen.has(x.u))continue;seen.add(x.u);const key=gkey(x);const g=groups.get(key);
-    if(g){g.us.push(x.u);if(x.pub&&x.pub>g.pub){g.pub=x.pub;g.u=x.u;if(x.img)g.img=x.img}else if(!g.img&&x.img)g.img=x.img}
-    else groups.set(key,{t:x.t,s:x.s,r:x.r,u:x.u,us:[x.u],img:x.img,pub:x.pub})}
+    if(g){g.us.push(x.u);g.ids.push(x.id||0);if(x.pub&&x.pub>g.pub){g.pub=x.pub;g.u=x.u;if(x.img)g.img=x.img}else if(!g.img&&x.img)g.img=x.img}
+    else groups.set(key,{t:x.t,s:x.s,r:x.r,u:x.u,us:[x.u],ids:[x.id||0],img:x.img,pub:x.pub})}
   return [...groups.values()].map(enrichRaw)}
 async function applySync(mode,rawRows,syncedAt,warnings){
   const rows=cleanSyncRows(rawRows);const groups=groupSyncRows(rows);const when=fmtDT(syncedAt);
@@ -994,38 +1016,51 @@ $("bmk").addEventListener("click",e=>{e.preventDefault();toast("Drag this button
    Messages: here -> watcher  hello, fetch {id,url}
              watcher -> here  hello, fetched {id,status,headers,body}, live {rows,gone}   */
 const SHOP_RX=/^https:\/\/(www\.)?buyfromauction\.in$/;
-const WATCH={win:null,origin:"",seen:0,snap:null,wait:new Map(),seq:0};
+const WATCH={win:null,origin:"",seen:0,snap:null,wait:new Map(),seq:0,shown:null};
+// On screen: this tab is visible and, inside the Deal watcher's panel, the Browse store tab is showing (the watcher
+// says so with "shown"). The live list reads nothing of its own while it isn't (specs/004 research R7).
+const onScreen=()=>document.visibilityState==="visible"&&WATCH.shown!==false;
+document.addEventListener("visibilitychange",()=>dispatchEvent(new Event("live-shown")));
 let shopWin=null,booted=false,liveBusy=false;
 const watchOn=()=>!!WATCH.win&&Date.now()-WATCH.seen<150e3;
 function watchHello(w){try{if(!w||w.closed)return}catch(e){return}
   for(const o of [SHOP.origin,SHOP.origin.replace("://","://www.")]){try{w.postMessage({source:"bfa-finder",v:1,type:"hello"},o)}catch(e){}}}
 function watchPing(){watchHello(window.opener);watchHello(shopWin);if(window.parent!==window)watchHello(window.parent);
-  if(WATCH.win&&!watchOn()){WATCH.win=null;WATCH.snap=null;syncInfo();setSub();liveInfo()}}
+  if(WATCH.win&&!watchOn()){WATCH.win=null;WATCH.snap=null;syncInfo();setSub();liveInfo()}
+  liveWatcherCheck()}
 window.addEventListener("message",e=>{
   if(!SHOP_RX.test(e.origin)||!e.source)return;const d=e.data;if(!d||d.source!=="bfa-watcher")return;
   const was=watchOn();WATCH.win=e.source;WATCH.origin=e.origin;WATCH.seen=Date.now();
   if(d.type==="fetched"){const f=WATCH.wait.get(d.id);if(f)f(d)}
-  else if(d.type==="live"){WATCH.snap={rows:Array.isArray(d.rows)?d.rows:[],gone:Array.isArray(d.gone)?d.gone:[]};liveInfo()}
+  else if(d.type==="live"){WATCH.snap={rows:Array.isArray(d.rows)?d.rows:[],gone:Array.isArray(d.gone)?d.gone:[]};if(live.mode!=="off")liveSnapshot(WATCH.snap);else liveInfo()}
   else if(d.type==="hello"&&!d.reply)watchHello(e.source);
+  else if(d.type==="shown"){WATCH.shown=!!d.on;dispatchEvent(new Event("live-shown"))}
   if(was)return;
-  syncInfo();setSub();
+  syncInfo();setSub();liveStart();
   // Waiting for the tab from "Open the shop tab"? Its watcher can run the sync; no bookmark needed.
   if(syncBusy&&!syncCtl&&!$("bridge").hidden){const mode=$("bridge").dataset.mode||syncMode;$("bridge").hidden=true;syncBusyUI(false,"");startSync(mode)}
 });
 // Same signature as fetch, for BFASync.run: the watcher tab makes the request and sends the answer back.
+// opts.waitShown: wait until the page is on screen before asking (the live list's own reads); the 60 s limit
+// starts when the request is posted. A "paused" answer (the watcher is backing off; nothing was sent) rejects
+// with e.paused and e.until. Aborting a posted request tells the watcher to drop it if it is still queued.
 function watchFetch(url,opts={}){return new Promise((resolve,reject)=>{
-  const sig=opts.signal,id=++WATCH.seq;let t=0;
-  const end=()=>{clearTimeout(t);WATCH.wait.delete(id);if(sig)sig.removeEventListener("abort",abort)};
-  const abort=()=>{end();reject(new DOMException("The request was cancelled","AbortError"))};
+  const sig=opts.signal,id=++WATCH.seq;let t=0,poll=0,posted=false;
+  const end=()=>{clearTimeout(t);clearInterval(poll);removeEventListener("live-shown",go);WATCH.wait.delete(id);if(sig)sig.removeEventListener("abort",abort)};
+  const abort=()=>{end();if(posted){try{WATCH.win.postMessage({source:"bfa-finder",v:1,type:"cancel",id},WATCH.origin)}catch(e){}}
+    reject(new DOMException("The request was cancelled","AbortError"))};
   if(sig&&sig.aborted)return abort();
-  if(!watchOn())return reject(new TypeError("The Deal watcher tab isn’t connected"));
   if(sig)sig.addEventListener("abort",abort,{once:true});
-  t=setTimeout(()=>{end();reject(new TypeError("The Deal watcher tab didn’t answer"))},60e3);
-  WATCH.wait.set(id,d=>{end();const s=Number(d.status);
-    if(!(s>=200&&s<=599))return reject(new TypeError(`The Deal watcher tab couldn’t reach the shop (${String(d.error||"no answer").slice(0,120)})`));
-    try{resolve(new Response([204,205,304].includes(s)?null:String(d.body??""),{status:s,headers:d.headers&&typeof d.headers==="object"?d.headers:{}}))}
-    catch(e){reject(new TypeError("The Deal watcher tab sent an answer this page can’t read"))}});
-  try{WATCH.win.postMessage({source:"bfa-finder",v:1,type:"fetch",id,url:String(url)},WATCH.origin)}catch(e){end();reject(new TypeError("The Deal watcher tab is gone"))}
+  function go(){if(posted||(opts.waitShown&&!onScreen()))return;posted=true;clearInterval(poll);removeEventListener("live-shown",go);
+    if(!watchOn()){end();return reject(new TypeError("The Deal watcher tab isn’t connected"))}
+    t=setTimeout(()=>{end();try{WATCH.win.postMessage({source:"bfa-finder",v:1,type:"cancel",id},WATCH.origin)}catch(e){}reject(new TypeError("The Deal watcher tab didn’t answer"))},60e3);
+    WATCH.wait.set(id,d=>{end();const s=Number(d.status);
+      if(d.paused)return reject(Object.assign(new TypeError("paused"),{paused:true,until:Number(d.until)||0}));
+      if(!(s>=200&&s<=599))return reject(new TypeError(`The Deal watcher tab couldn’t reach the shop (${String(d.error||"no answer").slice(0,120)})`));
+      try{resolve(new Response([204,205,304].includes(s)?null:String(d.body??""),{status:s,headers:d.headers&&typeof d.headers==="object"?d.headers:{}}))}
+      catch(e){reject(new TypeError("The Deal watcher tab sent an answer this page can’t read"))}});
+    try{WATCH.win.postMessage({source:"bfa-finder",v:1,type:"fetch",id,url:String(url)},WATCH.origin)}catch(e){end();reject(new TypeError("The Deal watcher tab is gone"))}}
+  if(opts.waitShown&&!onScreen()){addEventListener("live-shown",go);poll=setInterval(go,1000)}else go();
 })}
 // Only what the watcher saw change after this list was made counts; for anything older, the list knows better.
 // Any sync brings in new listings, but only a full refresh (or the built-in export) rechecks prices and stock.
@@ -1041,7 +1076,9 @@ function liveDiff(){const sn=WATCH.snap;if(!sn||!booted||!watchOn())return null;
     const x=byU.get(u);if(!x){if(at>cut.add)fresh.push(r)}else if(x.s!==s&&at>cut.change)moved.push(r)}
   for(const g of sn.gone){const u=String(g&&g.u||"");if(Number(g&&g.at)>cut.change&&byU.has(u))gone.add(u)}
   return {fresh,moved,gone:[...gone]}}
-function liveInfo(){const d=liveDiff(),pl=(n,one,many)=>`${n.toLocaleString("en-IN")} ${n===1?one:many}`;
+function liveInfo(){if(live.mode!=="off"){const n=live.pending.size;$("liveBar").hidden=!n;$("liveGo").textContent="Show them";
+    if(n)$("liveMsg").textContent=`${n.toLocaleString("en-IN")} new listing${n===1?" fits":"s fit"} your filters`;return}
+  $("liveGo").textContent="Update the list";const d=liveDiff(),pl=(n,one,many)=>`${n.toLocaleString("en-IN")} ${n===1?one:many}`;
   const parts=d?[d.fresh.length&&pl(d.fresh.length,"new listing","new listings"),d.moved.length&&pl(d.moved.length,"price change","price changes"),d.gone.length&&pl(d.gone.length,"listing sold out","listings sold out")].filter(Boolean):[];
   $("liveBar").hidden=!parts.length;if(parts.length)$("liveMsg").textContent=`Your Deal watcher has seen ${parts.join(", ")} that this list doesn’t show yet.`}
 // The shop's publish dates, as a sync would record them (the watcher only knows when it first saw a listing).
@@ -1069,6 +1106,311 @@ $("liveGo").onclick=applyLive;
 watchPing();setInterval(watchPing,30e3);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)watchPing()});
 
+/* ---------- Live list (specs/004-live-browse-store) ----------
+   While a Deal watcher tab is connected, the list keeps itself up to date with the shop, cheapest first:
+     1. the watcher's snapshots (after each of its checks) are applied in place;
+     2. listings on screen for 2 s, and the item opened, are checked with the shop by ID;
+     3. the whole shop is re-read when the last complete read is over LIVE.fullEveryMin old.
+   Every read goes through the watcher, whose queue keeps them behind its own checks, and only while this
+   page is on screen. Changes edit groups where they are (never setItems), so filters, sort and scroll stay
+   put; sold groups show "Sold out" and leave at the next redraw the user starts. A listing leaves only on
+   the shop's word. The rules are pure functions in bfa-sync.js (BFASync.live). */
+const LIVE={fullEveryMin:30,staleUpdatingMs:2*3600e3,dwellMs:2000,freshMs:120000,openFreshMs:60000,
+  checksPerMin:6,checkBurst:2,idsPerCheck:50,confirmMax:1000,leaseMs:60000,leaseRenewMs:20000,
+  visitGapMs:600000,visitBeatMs:60000,saveEveryMs:30000,topPx:200,watcherGoneMs:150000};
+const live={mode:"off",reason:"",fullAt:0,lastNews:0,reading:null,backoff:{streak:0,until:0},readCtl:null,retryT:0,
+  snapAt:0,pending:new Set(),cutoff:0,want:new Map(),inCheck:null,tokens:LIVE.checkBurst,checking:false,failAt:new Map(),
+  saveT:0,countT:0,told:false,goneSince:0,open:null};
+const LV={byUrl:new Map(),byId:new Map(),byKey:new Map(),gone:new Map()};
+const LIVE_TAB=Math.random().toString(36).slice(2);
+const liveFilesOK=()=>!!(window.BFASync&&BFASync.live&&Number(BFASync.version)>=1.2);
+const liveOn=()=>liveFilesOK()&&watchOn();
+const liveLv=()=>live.mode==="live"||live.mode==="updating";
+const liveFresh=()=>!live.fullAt||Date.now()-live.fullAt>LIVE.staleUpdatingMs?"updating":"live";
+
+function liveSetMode(mode,reason=""){const was=live.mode+live.reason;live.mode=mode;live.reason=mode==="notlive"?reason:"";
+  if(mode!=="notlive")live.told=false;
+  setSub();syncInfo();liveInfo();if(was!==live.mode+live.reason){liveWording();liveDrawer()}}
+function liveStart(){
+  if(!booted)return;
+  live.fullAt=Number(SRC.fullAt)||live.fullAt||0;
+  if(Array.isArray(SRC.gone))SRC.gone.forEach(g=>{if(g&&g.u&&Date.now()-g.ck<864e5)LV.gone.set(g.u,{id:g.id||0,u:g.u,ck:g.ck,inStock:false})});
+  live.goneSince=0;
+  if(liveOn()){liveIndex();liveSetMode(liveFresh());liveTimers();liveVisit();liveDue()}
+  else if(watchOn()&&!liveFilesOK())liveSetMode("notlive","files");
+}
+function liveStop(){if(live.readCtl)live.readCtl.abort();live.want.clear();live.pending.clear();liveSetMode("off")}
+
+/* the list: groups (items) with links (us) and the shop's IDs (ids) side by side */
+function idsOf(x){if(!Array.isArray(x.ids)||x.ids.length!==x.us.length)x.ids=x.us.map(()=>0);return x.ids}
+function liveIndex(){LV.byUrl.clear();LV.byId.clear();LV.byKey.clear();
+  items.forEach(x=>{idsOf(x);if(!x.sold)LV.byKey.set(gkey(x),x);x.us.forEach((u,k)=>{LV.byUrl.set(u,x);if(x.ids[k])LV.byId.set(x.ids[k],u)})})}
+function liveUnits(){const m=new Map(),now=Date.now();
+  for(const [u,g] of LV.gone){if(now-g.ck>864e5)LV.gone.delete(u);else m.set(u,g)}
+  items.forEach(x=>{if(x.sold)return;idsOf(x);x.us.forEach((u,k)=>m.set(u,{id:x.ids[k]||0,u,t:x.t,s:x.s,r:x.r,img:x.img,pub:x.pub,ck:x.ck||0,inStock:true}))});
+  return m}
+function liveDerive(x){x.n=x.us.length;if(x.us.length&&!x.us.includes(x.u))x.u=x.us[0];
+  x.disc=Math.round(100*(1-x.s/x.r));x.save=x.r-x.s;x.lt=x.t.toLowerCase();
+  if(x.e>=0){x.mk=ENR[x.e].m;x.gap=Math.round(100*(1-x.s/x.mk))}else{x.mk=undefined;x.gap=undefined}
+  x.isNew=!!x.pub&&!!NEWCUT&&x.pub>=NEWCUT}
+function liveRange(){const ds=items.map(x=>x.pub).filter(Boolean).sort();MIND=ds[0]||"";MAXD=ds[ds.length-1]||"";
+  NEWCUT=MAXD?addDays(MAXD,-6):"";items.forEach(x=>x.isNew=!!x.pub&&!!NEWCUT&&x.pub>=NEWCUT)}
+function replaceCard(x){const el=$("grid").querySelector(`article.card[data-i="${x.i}"]`);if(el)el.outerHTML=cardHTML(x)}
+// New listings, or listings back in stock: join the group with the same title and price, or start a group at the end.
+function liveAdd(rows,at){const out=[];
+  for(const r of rows){const u=String(r.u||"");if(!/^https:\/\/(www\.)?buyfromauction\.in\//.test(u)||LV.byUrl.has(u))continue;
+    const img=/^https:\/\/[^\s"'<>]+$/.test(String(r.img||""))?String(r.img):"";
+    const t=String(r.t||"").replace(/\s+/g," ").trim().slice(0,300),s=Math.round(Number(r.s)),rr=Math.max(Math.round(Number(r.r))||s,s),id=Number(r.id)||0;
+    if(!t||!(s>0))continue;
+    const when=Number(r.at)||at||Date.now(),fs=r.fs!=null?r.fs:Date.now(),pub=/^\d{4}-\d{2}-\d{2}/.test(String(r.pub||""))?String(r.pub).slice(0,10):"";
+    const k=gkey({t,s});let g=LV.byKey.get(k);const had=!!g;
+    if(g){idsOf(g);g.us.push(u);g.ids.push(id);g.sold=false;g.fs=Math.max(g.fs||0,fs);g.ck=Math.max(g.ck||0,when);if(pub&&(!g.pub||pub>g.pub))g.pub=pub;if(!g.img&&img)g.img=img}
+    else{g=enrichRaw({t,s,r:rr,u,us:[u],ids:[id],img,pub});
+      Object.assign(g,{i:items.length,fs,ck:when,upd:false,imgFail:false});items.push(g);LV.byKey.set(k,g)}
+    liveSetUpd(g);liveDerive(g);if(had)replaceCard(g);LV.byUrl.set(u,g);if(id)LV.byId.set(id,u);LV.gone.delete(u);if(!out.includes(g))out.push(g)}
+  return out}
+function livePrice(u,s,r,at){const g=LV.byUrl.get(u);if(!g)return;idsOf(g);r=Math.max(r||s,s);
+  g.chk={at,was:g.s,now:s};
+  if(g.us.length===1){g.s=s;g.r=r;g.ck=Math.max(g.ck||0,at);liveDerive(g);replaceCard(g);return}
+  const k=g.us.indexOf(u),id=g.ids[k]||0;g.us.splice(k,1);g.ids.splice(k,1);LV.byUrl.delete(u);liveDerive(g);replaceCard(g);
+  const add=liveAdd([{id,t:g.t,s,r,u,img:g.img,pub:g.pub,fs:g.fs,at}],at);if(add[0])add[0].chk={at,was:g.s,now:s}}
+function liveSold(list,at){const touched=new Set();
+  for(const l of list){const u=typeof l==="string"?l:l.u,when=typeof l==="string"?at:(Number(l.at)||at);const g=LV.byUrl.get(u);if(!g)continue;
+    idsOf(g);const k=g.us.indexOf(u),id=g.ids[k]||0;g.us.splice(k,1);g.ids.splice(k,1);LV.byUrl.delete(u);if(id)LV.byId.delete(id);
+    LV.gone.set(u,{id,u,ck:when,inStock:false});g.ck=Math.max(g.ck||0,when);if(!g.us.length)g.sold=true;touched.add(g)}
+  for(const g of touched){liveDerive(g);replaceCard(g)}
+  return [...touched]}
+function liveChecked(list,at){for(const e of list){const g=LV.byUrl.get(e.u);if(g)g.ck=Math.max(g.ck||0,Number(e.at)||at)}}
+// After any batch of changes: indexes, arrivals, counts, saving, and the open detail panel.
+function liveAfter(added){liveIndex();if(added&&added.length)liveArrive(added);liveCounts();liveSave();liveDrawer()}
+
+/* reading through the watcher, with back-off after refusals (research R10) */
+async function liveFetch(url,opts={}){
+  // Nothing of its own goes out while the store is backing off.
+  if(Date.now()<live.backoff.until)throw Object.assign(new TypeError("paused"),{paused:true,local:true,until:live.backoff.until});
+  const t0=Date.now();let res;
+  try{res=await watchFetch(url,{...opts,waitShown:true})}
+  catch(e){
+    if(e&&e.paused)liveRefused("refused",e.until);
+    else if(e instanceof TypeError){
+      if(!navigator.onLine||/Failed to fetch|NetworkError|ERR_INTERNET|ERR_NAME/i.test(e.message))liveSetMode("notlive","offline");
+      else if(!watchOn())liveSetMode("notlive","watcher")}   // a slow answer from a watcher that still talks is no reason
+    throw e}
+  if([403,429,503].includes(res.status)){let body="";try{body=await res.clone().text()}catch(e){}
+    liveRefused(/just a moment|attention required|challenge-platform/i.test(body)?"challenge":"refused",0)}
+  else if(res.ok)liveGood(t0);
+  return res}
+function liveRefused(reason,until){const now=Date.now();live.refusedAt=now;
+  live.backoff.until=now+BFASync.live.backoffMs(live.backoff.streak,until,now);live.backoff.streak++;
+  liveSetMode("notlive",reason);
+  if(!live.told){live.told=true;toast(reason==="challenge"?"The shop asked for a security check, so the list isn’t live for now. It will try again on its own.":"The shop is refusing requests, so the list isn’t live for now. It will try again on its own.",true)}
+  clearTimeout(live.retryT);live.retryT=setTimeout(()=>{liveDue();livePump()},live.backoff.until-now+50)}
+// A success counts only if its request started after the last refusal (an older one was already on its way).
+function liveGood(t0){if(t0<(live.refusedAt||0))return;live.backoff.streak=0;if(live.mode==="notlive"&&live.reason!=="files")liveSetMode(liveFresh())}
+
+/* the whole-list read (research R3, R4) */
+async function liveFullRead(byUser){
+  if(!liveOn()||live.reading||Date.now()<live.backoff.until)return;
+  if(!liveLease()){if(byUser)toast("Another tab with this list is reading the shop; this one will take its result.");return}
+  // Two tabs whose timers fire together can both find the lease free: wait a moment, then make sure it is still ours.
+  live.reading={done:0,total:1,startedAt:Date.now()};
+  await new Promise(r=>setTimeout(r,200+Math.random()*500));
+  if(!liveLeaseMine()){live.reading=null;if(byUser)toast("Another tab with this list is reading the shop; this one will take its result.");return}
+  const startedAt=Date.now(),first=!live.fullAt;
+  live.reading={done:0,total:1,startedAt};live.readCtl=new AbortController();
+  if(live.mode!=="notlive")liveSetMode(liveFresh());else setSub();
+  // The lease is renewed only while on screen: a read paused off screen lets it lapse, so the tab in view can
+  // read instead; each request checks it again, and a paused read that lost it stops (that tab adopts the result).
+  const renew=setInterval(()=>{if(onScreen())liveLease()},LIVE.leaseRenewMs);
+  liveIndex();const knownDates=new Map();items.forEach(x=>idsOf(x).forEach(id=>{if(id&&x.pub)knownDates.set(id,x.pub)}));
+  if(byUser)syncBusyUI(true,"Reading the shop…");
+  try{
+    const res=await BFASync.run({origin:SHOP.origin,minPrice:SHOP.minPrice,maxPrice:SHOP.maxPrice,fetch:async(u,o)=>{await liveShown(o&&o.signal);if(!liveLease()){if(live.readCtl)live.readCtl.abort();throw new DOMException("Another tab is reading the shop","AbortError")}return liveFetch(u,o)},
+      signal:live.readCtl.signal,concurrency:1,retries:0,timeoutMs:600000,knownDates,
+      onProgress:p=>{if(live.reading){live.reading.done=p.done;live.reading.total=p.total}setSub();if(byUser)syncProgress(p)}});
+    const rows=cleanSyncRows(res.rows);liveIndex();
+    for(const r of rows){const g=LV.byUrl.get(r.u);if(g&&r.id){idsOf(g)[g.us.indexOf(r.u)]=r.id;LV.byId.set(r.id,r.u)}}
+    const ch=BFASync.live.fromRows(liveUnits(),rows,startedAt);
+    const added=liveAdd([...ch.added,...ch.back].map(r=>first?{...r,fs:1}:r),startedAt);
+    ch.priced.forEach(p=>livePrice(p.u,p.s,p.r,p.at));liveChecked(ch.seen,startedAt);liveIndex();
+    const read=new Set();rows.forEach(r=>{read.add(r.u);if(r.id)read.add(r.id)});
+    const miss=BFASync.live.afterFullRead(liveUnits(),read,startedAt);
+    const dropped=liveSold(miss.drop,startedAt).length;liveIndex();
+    const conf=await liveConfirm(miss.confirm);
+    live.fullAt=Math.max(live.fullAt,startedAt);live.lastNews=Date.now();live.reading=null;
+    liveRange();liveAfter(added);await liveSaveNow(true);if(imgOK===false)probe();
+    liveSetMode(liveFresh());
+    if(byUser){syncBusyUI(false,"");const n=items.reduce((a,x)=>a+(x.sold?0:x.us.length),0);
+      toast(`Whole shop re-read: ${n.toLocaleString("en-IN")} in stock, ${added.length.toLocaleString("en-IN")} new, ${(dropped+conf.sold).toLocaleString("en-IN")} sold, ${(ch.priced.length+conf.priced).toLocaleString("en-IN")} repriced.`)}
+  }catch(e){
+    live.reading=null;
+    if(byUser)syncBusyUI(false,e&&e.name==="AbortError"?"Stopped. Nothing was changed.":"The read didn’t finish, so nothing was changed.");
+  }finally{clearInterval(renew);liveLeaseFree();live.readCtl=null;setSub();syncInfo()}
+}
+// Listings a complete read didn't return: ask by ID before they leave (a listing can be skipped when pages shift).
+async function liveConfirm(ids){let sold=0,priced=0;
+  for(let i=0;i<Math.min(ids.length,LIVE.confirmMax);i+=LIVE.idsPerCheck){
+    try{const a=await liveById(ids.slice(i,i+LIVE.idsPerCheck));sold+=a.sold;priced+=a.priced}catch(e){break}}
+  return {sold,priced}}
+async function liveById(ids){
+  const url=`${SHOP.origin}/wp-json/wc/store/v1/products?include=${ids.join(",")}&per_page=${ids.length}&stock_status=instock&_fields=id,prices,is_in_stock,is_purchasable`;
+  const res=await liveFetch(url);if(!res.ok)throw Object.assign(new Error(`HTTP ${res.status}`),{status:res.status});
+  const at=Date.now(),ans=BFASync.live.byIdAnswer(ids,await res.json(),at);
+  if(!ans.ok)return {sold:0,priced:0,ok:false};
+  liveIndex();const soldLinks=ans.sold.map(id=>LV.byId.get(id)).filter(Boolean);liveSold(soldLinks,at);
+  let priced=0;for(const [id,p] of ans.inStock){const u=LV.byId.get(id),g=u&&LV.byUrl.get(u);if(!g)continue;
+    if(g.s!==p.s||g.r!==p.r){livePrice(u,p.s,p.r,at);priced++}else{liveChecked([{u,at}],at);g.chk=null}}
+  ids.forEach(id=>{const u=LV.byId.get(id),g=u&&LV.byUrl.get(u);if(g)live.failAt.delete(g)});
+  live.lastNews=at;liveAfter([]);return {sold:soldLinks.length,priced,ok:true}}
+function liveDue(){
+  if(live.mode==="off"||!liveOn()||!onScreen()||live.reading||Date.now()<live.backoff.until)return;
+  if(!live.fullAt||Date.now()-live.fullAt>LIVE.fullEveryMin*60000)liveFullRead(false)}
+
+/* one whole-list read across tabs (research R8) */
+function liveLease(){try{const now=Date.now(),l=JSON.parse(localStorage.getItem("bfa-finder-lease")||"null");
+  if(l&&l.tab!==LIVE_TAB&&l.until>now)return false;
+  localStorage.setItem("bfa-finder-lease",JSON.stringify({tab:LIVE_TAB,until:now+LIVE.leaseMs}));return true}catch(e){return true}}
+function liveShown(signal){return new Promise((res,rej)=>{if(onScreen())return res();
+  const go=()=>{if(onScreen()){end();res()}},stop=()=>{end();rej(new DOMException("The request was cancelled","AbortError"))};
+  const end=()=>{clearInterval(t);removeEventListener("live-shown",go);if(signal)signal.removeEventListener("abort",stop)};
+  const t=setInterval(go,1000);addEventListener("live-shown",go);if(signal)signal.addEventListener("abort",stop,{once:true})})}
+function liveLeaseMine(){try{const l=JSON.parse(localStorage.getItem("bfa-finder-lease")||"null");return !l||l.tab===LIVE_TAB}catch(e){return true}}
+function liveLeaseFree(){try{const l=JSON.parse(localStorage.getItem("bfa-finder-lease")||"null");if(l&&l.tab===LIVE_TAB)localStorage.removeItem("bfa-finder-lease")}catch(e){}}
+addEventListener("storage",e=>{if(e.key==="bfa-finder-rev"&&e.newValue&&live.mode!=="off")liveAdopt()});
+async function liveAdopt(){let v=null;try{v=await IDB.get("dataset")}catch(e){return}
+  if(!v||!Array.isArray(v.rows)||!v.src||!(Number(v.src.fullAt)>live.fullAt))return;
+  const at=Number(v.src.fullAt),rows=[];
+  if(live.reading&&live.reading.startedAt<at&&live.readCtl)live.readCtl.abort();   // another tab finished a newer read
+  unpack(v.rows).forEach(x=>{idsOf(x);x.us.forEach((u,k)=>rows.push({id:x.ids[k]||0,t:x.t,s:x.s,r:x.r,u,img:x.img,pub:x.pub}))});
+  liveIndex();for(const r of rows){const g=LV.byUrl.get(r.u);if(g&&r.id&&!idsOf(g)[g.us.indexOf(r.u)])g.ids[g.us.indexOf(r.u)]=r.id}
+  const ch=BFASync.live.fromRows(liveUnits(),rows,at);const added=liveAdd([...ch.added,...ch.back],at);
+  ch.priced.forEach(p=>livePrice(p.u,p.s,p.r,p.at));liveChecked(ch.seen,at);liveIndex();
+  const have=new Set(rows.map(r=>r.u)),drop=[];for(const [u,g] of LV.byUrl)if(!have.has(u)&&(g.ck||0)<at)drop.push(u);liveSold(drop,at);
+  live.fullAt=Math.max(live.fullAt,at);live.lastNews=Date.now();liveRange();liveAfter(added);
+  if(live.mode==="updating"||(live.mode==="live"))liveSetMode(liveFresh());else setSub()}
+
+/* saving: at most every 30 s, and when the tab is hidden; sold groups are left out */
+function liveSave(){if(live.saveT)return;live.saveT=setTimeout(()=>liveSaveNow(false),LIVE.saveEveryMs)}
+async function liveSaveNow(rev){clearTimeout(live.saveT);live.saveT=0;
+  const gone=[...LV.gone.values()].filter(g=>Date.now()-g.ck<864e5);
+  SRC={...SRC,kind:"live",name:"Live list",base:SRC.kind==="builtin"?"builtin":(SRC.base||SRC.name),fullAt:live.fullAt,gone};
+  try{await IDB.set("dataset",{rows:pack(items.filter(x=>!x.sold&&x.us.length)),src:SRC,bv:BUILTIN.asOf});
+    if(rev)localStorage.setItem("bfa-finder-rev",String(Date.now()))}catch(e){}}
+
+/* the watcher's snapshots (research R6, FR-003) */
+function liveSnapshot(sn){if(!liveFilesOK()||!booted)return;liveIndex();
+  const after=live.snapAt,rows=sn.rows.filter(r=>r&&Number(r.at)>after),gone=sn.gone.filter(g=>g&&Number(g.at)>after);
+  let max=after;rows.forEach(r=>{if(Number(r.at)>max)max=Number(r.at)});gone.forEach(g=>{if(Number(g.at)>max)max=Number(g.at)});
+  const units=liveUnits(),ch=BFASync.live.fromRows(units,rows,0),sold=BFASync.live.fromGone(units,gone);
+  // A listing the list doesn't have is new only if the watcher saw it after the last complete read.
+  const added=liveAdd([...ch.added.filter(r=>r.at>live.fullAt),...ch.back],0);
+  ch.priced.forEach(p=>livePrice(p.u,p.s,p.r,p.at));liveChecked(ch.seen,0);liveIndex();liveSold(sold,0);
+  live.snapAt=max;if(rows.length||gone.length)live.lastNews=Date.now();
+  if(added.length)liveFetchDates(added);liveAfter(added)}
+async function liveFetchDates(groups){const want=new Set(groups),ids=[...new Set(groups.flatMap(g=>idsOf(g).filter(Boolean)))];
+  for(let i=0;i<ids.length;i+=100){const b=ids.slice(i,i+100);
+    try{const r=await liveFetch(`${SHOP.origin}/wp-json/wp/v2/product?include=${b.join(",")}&per_page=${b.length}&orderby=include&_fields=id,date_gmt`);
+      if(!r.ok)return;const j=await r.json();liveIndex();
+      (Array.isArray(j)?j:[]).forEach(x=>{const d=String(x&&x.date_gmt||"").slice(0,10),u=LV.byId.get(Number(x&&x.id)),g=u&&LV.byUrl.get(u);
+        if(g&&want.has(g)&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&d!==g.pub){g.pub=d;liveDerive(g);replaceCard(g)}});
+      liveRange()}catch(e){return}}}
+
+/* arrivals without moving the view (FR-006) */
+function liveArrive(gs){if(!booted)return;const T=[...st.tiers].map(id=>TIERS.find(t=>t.id===id)),inCur=new Set(cur);
+  const fit=gs.filter(g=>!inCur.has(g)&&fits(g,T));if(!fit.length)return;
+  const atTop=st.sort==="new"&&$("grid").getBoundingClientRect().top>-LIVE.topPx&&!live.pending.size&&fit.length<=PAGE;
+  if(atTop){fit.sort((a,b)=>b.pub.localeCompare(a.pub)||b.disc-a.disc);cur.unshift(...fit);st.shown+=fit.length;
+    const empty=$("grid").querySelector(".empty");if(empty){render(false);return}
+    $("grid").insertAdjacentHTML("afterbegin",fit.map(cardHTML).join(""));liveCount()}
+  else{fit.forEach(g=>live.pending.add(g));liveInfo()}}
+function liveShowPending(){live.pending.clear();render(true);scrollTo(0,0);liveInfo()}
+function liveOnRender(reset){if(typeof live==="undefined")return;if(reset)live.pending.clear();liveInfo()}
+function liveCount(){$("count").innerHTML=`<b>${cur.filter(x=>!x.sold).length.toLocaleString("en-IN")}</b> items`}
+function liveCounts(){if(live.countT)return;live.countT=setTimeout(()=>{live.countT=0;
+  buildCats();buildRail();liveCount();
+  if($("filters").contains(document.activeElement)&&/^(INPUT|SELECT)$/.test(document.activeElement.tagName)){liveCounts();return}
+  buildFilters()},2000)}
+
+/* checking what is on screen and the item opened (research R5, FR-004) */
+function liveWant(ids,prio){const now=Date.now();
+  for(const id of ids){if(!id)continue;const u=LV.byId.get(id),g=u&&LV.byUrl.get(u);if(!g)continue;
+    if(g.ck&&now-g.ck<(prio===0?LIVE.openFreshMs:LIVE.freshMs)&&!live.failAt.has(g))continue;
+    const p=live.want.get(id);if(p==null||prio<p)live.want.set(id,prio)}
+  liveDrawer();livePump()}
+async function livePump(){
+  if(live.mode==="off"||!liveOn()||!onScreen()||live.checking||live.tokens<1||Date.now()<live.backoff.until||!live.want.size)return;
+  const ids=[...live.want.entries()].sort((a,b)=>a[1]-b[1]).slice(0,LIVE.idsPerCheck).map(e=>e[0]);
+  ids.forEach(id=>live.want.delete(id));live.tokens--;live.checking=true;live.inCheck=new Set(ids);liveDrawer();
+  try{const a=await liveById(ids);if(!a.ok)ids.forEach(id=>{const u=LV.byId.get(id),g=u&&LV.byUrl.get(u);if(g)live.failAt.set(g,Date.now())})}
+  catch(e){const now=Date.now();ids.forEach(id=>{const u=LV.byId.get(id),g=u&&LV.byUrl.get(u);if(g)live.failAt.set(g,now)})}
+  finally{live.checking=false;live.inCheck=null;liveDrawer();livePump()}}
+const LIVEOBS="IntersectionObserver" in window?new IntersectionObserver(es=>{for(const en of es){const el=en.target;
+  if(en.isIntersecting&&en.intersectionRatio>=.5){if(!el._lt)el._lt=setTimeout(()=>{el._lt=0;const g=items[+el.dataset.i];
+      if(g&&!g.sold&&live.mode!=="off"&&el.isConnected)liveWant(idsOf(g).filter(Boolean),1)},LIVE.dwellMs)}
+  else if(el._lt){clearTimeout(el._lt);el._lt=0}}},{threshold:[0,.5]}):null;
+if(LIVEOBS)new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)if(n.nodeType===1&&n.matches("article.card"))LIVEOBS.observe(n)}).observe($("grid"),{childList:true});
+
+/* the detail panel's check line */
+function liveAgo(t){const s=Math.max(0,Math.round((Date.now()-t)/1000));return s<60?`${s} s`:s<3600?`${Math.round(s/60)} min`:`${Math.round(s/3600)} h`}
+function liveCheckLine(x){
+  const ids=idsOf(x).filter(Boolean),busy=ids.some(id=>live.want.has(id)||(live.inCheck&&live.inCheck.has(id)));
+  if(x.sold)return `Sold · checked with the shop ${liveAgo(x.ck||Date.now())} ago`;
+  if(!ids.length)return "Not checked yet: the first read of the shop is under way";
+  if(busy)return "Checking with the shop…";
+  const f=live.failAt.get(x);if(f&&f>=(x.ck||0))return `Couldn’t check with the shop just now · ${x.ck?`last checked ${fmtDT(new Date(x.ck).toISOString())}`:"not checked yet"}`;
+  if(!x.ck)return "Not checked yet";
+  if(x.chk&&x.chk.at>=x.ck&&x.chk.was!==x.chk.now)return `In stock · price changed to ${inr(x.chk.now)} (was ${inr(x.chk.was)}) · checked ${liveAgo(x.ck)} ago`;
+  return `In stock · checked with the shop ${liveAgo(x.ck)} ago`}
+function liveOpened(x){live.open=x;if(live.mode!=="off")liveWant(idsOf(x).filter(Boolean),0)}
+function liveDrawer(){const x=live.open,el=$("dCheck");if(!x||!el||!$("drawer").classList.contains("on"))return;
+  el.textContent=liveCheckLine(x);
+  const pr=$("dBody").querySelector(".dprice");if(pr)pr.innerHTML=`<b>${inr(x.s)}</b><s>${inr(x.r)}</s><span class="sv">You save ${inr(x.save)} (${x.disc}%)</span>`;
+  const dm=$("dBody").querySelector(".dmeta");if(dm&&x.sold&&!dm.querySelector(".b.sold"))dm.insertAdjacentHTML("afterbegin",`<span class="b sold">Sold out</span>`)}
+
+/* "New since your last visit" (research R9, FR-008) */
+function liveSetUpd(g){if(live.mode!=="off")g.upd=!!live.cutoff&&(g.fs||0)>live.cutoff}
+function liveVisit(){if(live.mode==="off"||!onScreen())return;let rec=null;
+  try{rec=JSON.parse(localStorage.getItem("bfa-finder-visit")||"null")}catch(e){}
+  const v=BFASync.live.visit(rec,Date.now());try{localStorage.setItem("bfa-finder-visit",JSON.stringify(v.record))}catch(e){}
+  if(v.cutoff!==live.cutoff){live.cutoff=v.cutoff;items.forEach(liveSetUpd);liveCounts()}}
+function liveLbl(k){const lv=typeof live!=="undefined"&&live.mode!=="off";
+  return k==="badge"?(lv?"New since last visit":"Just added"):(lv?"New since your last visit":"Added in the last update")}
+function liveWording(){const tn=[...$("updOpt").childNodes].find(n=>n.nodeType===3&&n.textContent.trim());if(tn)tn.textContent=` ${liveLbl("filter")}`}
+
+/* the footer's source line */
+let liveNoteOrig=null;
+function liveSrcNote(on){const p=$("srcNote");if(!p)return;if(liveNoteOrig==null)liveNoteOrig=p.innerHTML;
+  p.innerHTML=on?"Source: BuyFromAuction’s in-stock listings priced ₹50 to ₹1,59,300, read live from the shop. Identical listings at the same price are grouped and shown as units. Discounts are measured against the site’s own regular price.":liveNoteOrig}
+function liveSubText(){const r=live.reading,pct=r&&r.total?Math.min(100,Math.round(100*r.done/r.total)):0;
+  const t=live.lastNews||live.fullAt,from=SRC.kind==="builtin"||!t?`the built-in list of ${fmtD(BUILTIN.asOf||"2026-10-23")}`:fmtDT(new Date(t).toISOString());
+  const clock=v=>new Date(v).toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata",hour:"numeric",minute:"2-digit"});
+  if(live.mode==="live")return `Live from BuyFromAuction · checked ${liveAgo(t||Date.now())} ago`+(r?` · rechecking the whole shop, ${pct}%`:"");
+  if(live.mode==="updating")return `Updating from BuyFromAuction · ${pct}% of the shop read · showing the list from ${from}`;
+  const why={refused:`the shop is refusing requests, trying again at ${clock(live.backoff.until)}`,challenge:`the shop asked for a security check, trying again at ${clock(live.backoff.until)}`,
+    offline:"no connection",watcher:"the Deal watcher tab stopped answering",files:"this page’s files are out of step (upload index.html and bfa-sync.js together)"}[live.reason]||"the shop can’t be reached";
+  return `Not live: ${why} · showing the list from ${from}`}
+
+/* the watcher going away (Story 5): not live at once; the standalone page goes back to today's ways after 150 s */
+function liveWatcherCheck(){if(!booted)return;if(live.mode==="off"){live.goneSince=0;return}
+  if(watchOn()){live.goneSince=0;if(live.mode==="notlive"&&live.reason==="watcher")liveSetMode(liveFresh());return}
+  if(!live.goneSince){live.goneSince=Date.now();if(live.reading&&live.readCtl)live.readCtl.abort();liveSetMode("notlive","watcher")}
+  if(!ON_SHOP&&window.parent===window&&Date.now()-live.goneSince>=LIVE.watcherGoneMs)liveStop()}
+
+let liveTimersOn=false;
+function liveTimers(){if(liveTimersOn)return;liveTimersOn=true;
+  setInterval(liveDue,30000);
+  setInterval(()=>{if(live.mode!=="off"){setSub();liveDrawer()}},5000);
+  setInterval(()=>{if(live.tokens<LIVE.checkBurst){live.tokens++;livePump()}},60000/LIVE.checksPerMin);
+  setInterval(liveVisit,LIVE.visitBeatMs);
+  addEventListener("live-shown",()=>{liveVisit();liveDue();livePump()});
+  addEventListener("online",()=>{if(live.mode==="notlive"&&live.reason==="offline"){liveSetMode(liveFresh());liveDue();livePump()}});
+  addEventListener("offline",()=>{if(live.mode!=="off"&&live.reason!=="files")liveSetMode("notlive","offline")});
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"&&live.saveT)liveSaveNow(false)});
+  addEventListener("pagehide",()=>{if(live.readCtl)live.readCtl.abort();liveLeaseFree()})}
+$("liveGo").onclick=()=>live.mode!=="off"?liveShowPending():applyLive();
+
+const liveCancel=$("syncCancel").onclick;$("syncCancel").onclick=e=>{if(live.readCtl&&!syncCtl){live.readCtl.abort();return}liveCancel(e)};
+
 (async()=>{
 let loadErr="";
 try{D=await loadData()}catch(e){loadErr=e.message;
@@ -1078,7 +1420,7 @@ ENR=D.enr;BUILTIN.asOf=D.asOf||"";
 items=fromBuiltIn();probe();setSub();buildCats();buildFilters();buildRail();render(true);srcInfo();
 try{const v=await IDB.get("dataset");if(v&&v.rows&&v.rows.length&&v.bv&&BUILTIN.asOf&&v.bv!==BUILTIN.asOf){await IDB.del("dataset");toast(`The built-in list is now the ${fmtD(BUILTIN.asOf)} export, so earlier uploads were cleared. Add new deltas on top of it.`)}
   else if(v&&v.rows&&v.rows.length){setItems(unpack(v.rows),v.src);toast(`Showing your updated list (${items.length.toLocaleString("en-IN")} items). Use “Update data” to change it.`)}}catch(e){}
-booted=true;liveInfo()})();
+booted=true;liveInfo();liveStart()})();
 </script>
 </body>
 </html>

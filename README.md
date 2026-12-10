@@ -33,7 +33,7 @@ In the console of the shop tab:
 - `await BFA.saveHome()` downloads the page as the server sends it, trimmed of your name, cart and security codes, as `home-raw-<time>.html` (the test page `tests/fixtures/home-raw.html`). Open it and check before sharing it.
 - `BFA.home()` shows the last reads, each with `ttfbMs` (when the shop started answering), `at` and `bytes`, and `normalLoads`, the times of your latest normal loads of the home page; `BFA.homeInterval(8)` sets the box.
 
-The reader is checked offline with `node tests/read-home-page.test.js`, and keyword matching with `node tests/keywords.test.js` (Node 18 or later, nothing to install).
+The reader is checked offline with `node tests/read-home-page.test.js`, keyword matching with `node tests/keywords.test.js`, and the live Browse store's rules with `node tests/live-list.test.js` (Node 18 or later, nothing to install). The browser tests for the live Browse store run in your installed Chrome against a stand-in for the shop: `cd tests/browser && npm ci && npm test` (`npm run test:all` adds the long ones). They try the real shop only when you start them with `BFA_REAL_SHOP=yes npm run test:real`, in a test profile that is never logged in.
 
 ## Watching for keywords
 
@@ -85,6 +85,8 @@ To update the page later, upload a new `index.html` or `bfa-sync.js` over the ol
 
 Click **Sync** in the header.
 
+While the page is live (Browse store, or this page with a Deal watcher tab open), you don't need Sync; its **Re-read the whole shop now** button starts a full read at once.
+
 - **Full refresh** reads every in-stock product in the shop filter (₹50 to ₹1,59,300), replaces the list, and drops sold-out items. Do this the first time. It takes a few minutes.
 - **Sync new items** adds products published since your last sync. Run it after about 6 PM IST, Monday to Saturday, when the day’s batch has finished.
 
@@ -107,15 +109,22 @@ If the shop tab wasn’t opened from Clearance finder, it offers a CSV download 
 With the deal watcher userscript installed, one script runs both. Click **Browse store** in the watcher panel, next to **New listings**:
 
 - The panel switches to Big view and shows Clearance finder: the same page as on GitHub Pages, with all its filters, market checks and saved items.
-- It runs as part of the shop's page, so **Sync** reads the shop directly, with no bookmark. Run **Full refresh** the first time; after that, **Sync new items** is enough.
-- What you sync is kept in this browser, so the next time you open **Browse store** it starts from your last sync. The watcher also keeps its last copy of the page, so the tab still opens if GitHub Pages doesn't answer.
-- When the watcher sees new listings, price changes or sold-out items that your list doesn't show yet, a banner above the results gives the counts. **Update the list** adds them with the shop's publish dates and filters the page to what changed.
+- It runs as part of the shop's page and reads the shop through the watcher, with no bookmark.
+- The list is kept in this browser, so the next time you open **Browse store** it shows at once from where it left off, then catches up. The watcher also keeps its last copy of the page, so the tab still opens if GitHub Pages doesn't answer.
+- The list keeps itself live: you don't need **Sync** or **Update the list**. The header says how live it is: `Live from BuyFromAuction · checked 12 s ago`, `Updating from BuyFromAuction · 40% of the shop read …` the first time, or `Not live: …` with the reason (the shop refusing requests or asking for a security check, no connection, or the watcher tab gone) and the time of the list it's showing.
+  - New listings, price changes and sell-outs that the watcher sees reach the store within seconds. On **Newest first**, scrolled to the top, new listings join at the top; otherwise a bar says "3 new listings fit your filters" and **Show them** brings them in. Nothing moves while you read.
+  - A listing that sells shows **Sold out** where it is, and leaves when you next change the search, a filter or the sort.
+  - What you look at is checked with the shop: cards on screen for 2 seconds, and the item you open. The detail panel says when the shop last confirmed it, or that it's sold.
+  - Every 30 minutes, while the store is on screen, it re-reads the whole shop, as Full refresh does. A listing leaves only when the shop says it's sold.
+  - **New since your last visit** (it replaces "Added in the last update") marks what arrived while you were away.
+  - The store reads nothing of its own while it isn't on screen (another panel tab, the panel hidden, or the browser tab in the background), and its requests wait for gaps between the watcher's checks, so it never slows the deals and alerts.
+  - Upload `index.html` and `bfa-sync.js` together. If only one of them is new, the header says `Not live: this page's files are out of step` and the page works as before.
 
 The tab loads the page from `finderUrl` in the watcher's SETTINGS. Change it if your GitHub Pages address is different. If the shop's security settings stop the page from running inside its own page, the tab loads it from GitHub Pages instead and syncs through the watcher. If that fails too, the tab offers to open it in a tab of its own.
 
-The list in **Browse store** is stored separately from the one on GitHub Pages: syncing in one doesn't change the other. Clearance finder still works on its own, in any browser, and syncs the way it did before. If you open it there and click **Open the shop tab**, the watcher on that tab runs the sync for it, so you don't need the bookmark there either. The watcher only forwards requests for the shop's public product lists, and sends them without your login cookies.
+The list in **Browse store** is stored separately from the one on GitHub Pages: syncing in one doesn't change the other. Clearance finder still works on its own, in any browser, and syncs the way it did before. If you open it there and click **Open the shop tab**, the watcher on that tab runs the sync for it, so you don't need the bookmark there either. While that watcher tab is open, the page there is live too, the same way; when the tab closes it says so and goes back to Sync. The watcher only forwards requests for the shop's public product lists, and sends them without your login cookies.
 
-The banner only counts what the watcher saw after your list was made: new listings since your last sync, and price or stock changes since your last full refresh. The watcher only learns an item has sold out if the shop still returns it as out of stock, which it often doesn't, so run a full refresh now and then to clear sold items.
+When the list isn't live, the banner only counts what the watcher saw after your list was made: new listings since your last sync, and price or stock changes since your last full refresh. The watcher only learns an item has sold out if the shop still returns it as out of stock, which it often doesn't, so run a full refresh now and then to clear sold items.
 
 ## Where your data lives
 

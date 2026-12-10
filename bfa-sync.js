@@ -178,7 +178,10 @@
       warnings.push(`${totalHeader - byId.size} product(s) changed while syncing and may be missing; a later sync will pick them up.`);
     }
 
-    const ids = [...byId.keys()];
+    // knownDates (optional Map id -> date): the caller already has these publish dates, so only the
+    // others are asked for. The live Browse store passes the dates of the listings it already has.
+    const known = o.knownDates instanceof Map ? o.knownDates : null;
+    const ids = [...byId.keys()].filter((id) => !(known && known.get(id)));
     const batches = [];
     for (let i = 0; i < ids.length; i += 100) batches.push(ids.slice(i, i + 100));
     const published = new Map();
@@ -209,7 +212,7 @@
       const link = String(p.permalink || "");
       if (!title || !link || !(sale > 0) || !(reg > 0)) continue;
       const img = p.images && p.images[0] && (p.images[0].src || p.images[0].thumbnail) || "";
-      rows.push({ id, t: title, s: Math.round(sale), r: Math.round(Math.max(reg, sale)), u: link, img: /^https?:\/\//.test(img) ? img : "", pub: published.get(id) || "" });
+      rows.push({ id, t: title, s: Math.round(sale), r: Math.round(Math.max(reg, sale)), u: link, img: /^https?:\/\//.test(img) ? img : "", pub: published.get(id) || (known && known.get(id)) || "" });
     }
     progress({ phase: "Done", done: 1, total: 1 });
     return { rows, total: rows.length, syncedAt, warnings, mode: o.since ? "new" : "full" };
@@ -225,7 +228,103 @@
     return "\uFEFF" + [head].concat(rows.map((r) => [r.id, r.t, r.s, r.r, r.u, r.img, r.pub, true])).map((l) => l.map(cell).join(",")).join("\r\n");
   }
 
-  const api = { run, toCSV, defaults: DEFAULTS, version: "1.1" };
+  /* ---------- Live Browse store: pure rules (specs/004-live-browse-store/contracts/bfa-sync.md) ----------
+     No DOM, no network, no clock: every time is an argument. A unit is one listing:
+     { id, u, t, s, r, img, pub, ck, inStock }, where ck is when the shop last confirmed it (ms).
+     `units` is a Map link -> unit holding the listings in the list and the ones that left
+     (inStock: false, ck = when they left), so old news can't bring a sold listing back. */
+  const LIVE_MIN = 50, LIVE_MAX = 159300;
+  const live = {
+    // News counts only if it is newer than the listing's last confirmation.
+    newer(unit, news) { return (Number(news && news.at) || 0) > (Number(unit && unit.ck) || 0); },
+
+    // Rows from the watcher (each with its own `at`) or from a whole-list read (`at` = the read's start).
+    fromRows(units, rows, at) {
+      const added = [], priced = [], back = [], seen = [], done = new Set();
+      for (const r of Array.isArray(rows) ? rows : []) {
+        if (!r || typeof r !== "object") continue;
+        const u = String(r.u || ""), s = Math.round(Number(r.s)), rg = Math.round(Number(r.r));
+        if (!u || done.has(u) || !(s >= LIVE_MIN && s <= LIVE_MAX)) continue;
+        done.add(u);
+        const when = Number(r.at) || Number(at) || 0;
+        const row = Object.assign({}, r, { u, s, r: Math.max(rg || s, s), at: when });
+        const x = units && units.get(u);
+        if (!x) { added.push(row); continue; }
+        if (!live.newer(x, row)) continue;
+        if (x.inStock === false) { back.push(row); continue; }
+        seen.push({ u, at: when });
+        if (x.s !== row.s || x.r !== row.r) priced.push({ u, id: Number(r.id) || x.id || 0, s: row.s, r: row.r, at: when });
+      }
+      return { added, priced, back, seen };
+    },
+
+    // The watcher's `gone` list: [{ u, at }] of listings it saw sold out.
+    fromGone(units, gone) {
+      const out = [], done = new Set();
+      for (const g of Array.isArray(gone) ? gone : []) {
+        const u = String(g && g.u || ""), at = Number(g && g.at) || 0;
+        const x = units && units.get(u);
+        if (!x || done.has(u) || x.inStock === false || !live.newer(x, { at })) continue;
+        done.add(u);
+        out.push({ u, at });
+      }
+      return out;
+    },
+
+    // The shop's answer to "these IDs, in stock only". Asked-for IDs that are missing, or that came back
+    // not in stock, are sold. An answer holding IDs that weren't asked for means the shop ignored the
+    // IDs: it proves nothing (the watcher's own rule).
+    byIdAnswer(askedIds, answer, at) {
+      const asked = new Set((askedIds || []).map(Number));
+      const inStock = new Map(), sold = [];
+      if (!Array.isArray(answer) || answer.some((p) => !p || !asked.has(Number(p.id)))) return { ok: false, inStock, sold, at };
+      const got = new Set();
+      for (const p of answer) {
+        const id = Number(p.id), pr = p.prices || {};
+        const mu = Number.isInteger(Number(pr.currency_minor_unit)) ? Number(pr.currency_minor_unit) : 2;
+        const s = Math.round(Number(pr.price) / 10 ** mu), r = Math.round(Number(pr.regular_price || pr.price) / 10 ** mu);
+        got.add(id);
+        if (p.is_in_stock && p.is_purchasable && s > 0) inStock.set(id, { s, r: Math.max(r || s, s) });
+        else sold.push(id);
+      }
+      for (const id of asked) if (!got.has(id)) sold.push(id);
+      return { ok: true, inStock, sold, at };
+    },
+
+    // After a complete whole-list read: what wasn't in it. `read` is a Set of the read's IDs and links.
+    // With an ID: confirm by ID first (a listing can be skipped when pages shift during the read).
+    // Without one: drop. Listings checked since the read started keep their newer state.
+    afterFullRead(units, read, startedAt) {
+      const confirm = [], drop = [];
+      for (const x of units ? units.values() : []) {
+        if (!x || x.inStock === false || (Number(x.ck) || 0) >= startedAt) continue;
+        if ((x.id && read.has(x.id)) || read.has(x.u)) continue;
+        if (x.id) { if (confirm.length < 1000) confirm.push(x.id); } else drop.push(x.u);
+      }
+      return { confirm, drop };
+    },
+
+    // Wait after a refusal: 10 s doubling, up to 30 min, and never sooner than the watcher's next try.
+    backoffMs(streak, watcherUntil, now) {
+      const own = Math.min(1800000, 10000 * 2 ** Math.max(0, Number(streak) || 0));
+      return Math.max(own, (Number(watcherUntil) || 0) - now, 0);
+    },
+
+    // Visits to the store, for "New since your last visit". Over 10 minutes away starts a new visit,
+    // whose cutoff is the end of the last one. No record: nothing is marked.
+    visit(record, now) {
+      const ok = record && typeof record === "object" && Number(record.seen) > 0;
+      if (!ok) { const r = { start: now, seen: now, cutoff: now }; return { record: r, cutoff: now }; }
+      if (now - Number(record.seen) > 600000) {
+        const r = { start: now, seen: now, cutoff: Number(record.seen) };
+        return { record: r, cutoff: r.cutoff };
+      }
+      const r = Object.assign({}, record, { seen: now });
+      return { record: r, cutoff: Number(r.cutoff) || 0 };
+    },
+  };
+
+  const api = { run, toCSV, live, defaults: DEFAULTS, version: "1.2" };
   if (typeof window !== "undefined") window.BFASync = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 

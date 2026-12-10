@@ -13,3 +13,8 @@ Thumbs.db
 node_modules/
 *.log
 .env*
+
+# Browser tests (Playwright)
+tests/browser/.profile/
+tests/browser/test-results/
+tests/browser/playwright-report/
