@@ -117,6 +117,21 @@ BFA_REAL_SHOP=yes npm run test:real -- --grep @long   # R4 (and R5 if busy), 30 
 
 **If the shop refuses or shows its security check page**, the run stops at once with `stopped: the shop refused or asked for a security check`. That is the intended behaviour (FR-010), not a failure of the feature. Don't retry straight away. Wait at least 30 minutes, and note it in research.md.
 
+### By hand, in your everyday Chrome (the real-shop proof)
+
+On 2026-12-10 the shop's firewall refused the automated browser at its first page, twice, so the run above can't prove anything there. The proof is this hand check instead (spec, Clarifications 2026-12-11). It is your own browsing with the store open; nothing automated runs in your everyday Chrome.
+
+1. Load the new watcher and page: after uploading (step 7), or before that with the branch's test bookmarklet.
+2. Open DevTools on the shop tab: Network, **Preserve log** on, and the filter `wp-json -categories`. That shows only the store's requests: the watcher's own always ask for `categories`, the store's never do. Then open **Browse store**.
+3. Record in research.md, under "Validation notes":
+   - **SC-001**: close and reopen Browse store; the cards show within 2 s.
+   - **SC-002**: once the header says `Live from BuyFromAuction`, its count, and the count on the shop's `/shop/?min_price=50&max_price=159300&filter_stock_status=instock` page; they agree within 1%.
+   - **SC-004**: open 20 listings; each shows its check line within 5 s, and none the store calls in stock says **Out of stock** on its own page.
+   - **SC-007**: with the store on screen for 30 minutes, the number of requests that filter shows, divided by 30; 10 or fewer a minute.
+   - **SC-003**, only in a busy period: new listings in **New listings** appear in the store within 5 s.
+   - **Photos (FR-017)**: listings with pictures show them; a sold listing's missing picture affects only its card.
+4. If the shop refuses or shows its security check page, the store says `Not live` and waits. Note it, and don't work around it.
+
 ## Step 6: scope check
 
 ```bash

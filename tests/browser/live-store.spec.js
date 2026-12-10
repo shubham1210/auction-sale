@@ -566,3 +566,20 @@ test('T29 an old list whose newest pictures are gone: the other photos still sho
   await expect.poll(async () => (await imgState(frame)).imgOK, { timeout: 15000 }).toBe(true);
   expect((await imgState(frame)).imgs).toBeGreaterThan(20);
 });
+
+test('T30 Browse store falls back to GitHub Pages inside the panel: live, photos as on GitHub Pages', async ({ context, page }) => {
+  // The shop's page stops the store page from starting inside it (here: a security policy that blocks its scripts),
+  // so after 12 s the watcher loads it from GitHub Pages instead. There it is on another address: the shop's
+  // hotlink protection refuses its pictures, as on the standalone page today (T27).
+  const shop = createShop({ rows: 400, hotlink: true, csp: "script-src 'self'" });
+  ctx = await H.setup(context, shop, { dataRows: 400 });
+  await H.startWatcher(page);
+  const frame = await H.openStore(page, { timeout: 60000 });
+  expect(frame.url()).toMatch(/^https:\/\/shubham1210\.github\.io\//);
+  expect(await frame.evaluate(() => ON_SHOP)).toBe(false);
+  await H.waitHeader(frame, 'Live from BuyFromAuction', 180000);
+  await expect.poll(() => frame.evaluate(() => imgOK), { timeout: 15000 }).toBe(false);
+  const s = await imgState(frame);
+  expect(s.imgs).toBe(0);
+  await expect(frame.locator('#grid .noimg').filter({ hasText: 'Photo opens on the site' }).first()).toBeVisible();
+});

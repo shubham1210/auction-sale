@@ -750,7 +750,7 @@ Each story's tests are written before its code and should fail until the code ex
     - `specs/004-live-browse-store/`.
   - Confirm `const VERSION = '2.1.0'` is unchanged.
   - Revert anything else.
-- [ ] T054 The real-shop run with `tests/browser/real-shop.spec.js`, **only after T051–T053 pass, and only when the user says to start it**. Ask first, and suggest a busy period if they want SC-003 proved.
+- [ ] T054 The real-shop proof. **Re-scoped 2026-12-11**: the shop's firewall refused the automated run twice (research.md, attempts 1–2), so the proof is the user's hand check in their everyday Chrome, quickstart step 5 "By hand" (SC-001–SC-004, SC-007, FR-017), recorded in research.md. The automated run below stays for a day the shop lets it through. Original: the real-shop run with `tests/browser/real-shop.spec.js`, **only after T051–T053 pass, and only when the user says to start it**. Ask first, and suggest a busy period if they want SC-003 proved.
   - Run `cd tests/browser && BFA_REAL_SHOP=yes npm run test:real`, which runs R1–R3. Then, if the user agrees, `BFA_REAL_SHOP=yes npm run test:real -- --grep @long`, which runs R4, and R5 if it is busy.
   - **If the run stops** with `stopped: the shop refused…`: don't retry. Tell the user, note it in research.md, and wait at least 30 minutes before any new attempt, and only if the user asks.
   - Record the results under "Validation notes".
@@ -774,6 +774,8 @@ Each story's tests are written before its code and should fail until the code ex
 - [X] T058 Photos off in Browse store on the real shop, with the 23 Oct built-in list (2026-12-11): `probe()` tested the 3 newest pictures, which had sold and been deleted (404), and turned every photo off ("Photo opens on the site" on every card).
   - In `index.html`: inside Browse store (`ON_SHOP`) the pictures are the shop's own, so `probe()` sets photos on without a test; each card still falls back on its own. GitHub Pages keeps the test (T27).
   - Test T29 in `tests/browser/live-store.spec.js`.
+- [X] T059 Browse store's GitHub Pages fallback inside the panel (analysis C1, 2026-12-11): test T30 forces it on the stand-in (`createShop({ csp })`, a home-page security policy that stops the page starting inside the shop's page). After 12 s the watcher loads the page from GitHub Pages; it goes live through the watcher, and photos behave as on GitHub Pages today (FR-017). No code change was needed.
+- [X] T060 Spec, plan and quickstart from the analysis of 2026-12-11: FR-017 (photos) and the fallback edge case in `spec.md` (U1, C1); the real-shop proof by hand in the Clarifications, Success Criteria and Testing assumption of `spec.md` and in quickstart step 5 (G1); the picture code in plan.md's list of planned changes (I1).
 
 ---
 

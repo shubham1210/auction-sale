@@ -16,7 +16,8 @@ const CHALLENGE = '<!DOCTYPE html><html><head><title>Just a moment...</title></h
 const STORE_CHECK_FIELDS = 'id,prices,is_in_stock,is_purchasable';
 
 // hotlink: like the real shop, refuse pictures (403) unless they are asked for from the shop's own pages (Referer).
-function createShop({ rows = 'all', hotlink = false } = {}) {
+// csp: a Content-Security-Policy for the home page, e.g. one that stops the store page from starting inside it.
+function createShop({ rows = 'all', hotlink = false, csp = '' } = {}) {
   const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data.json'), 'utf8'));
   const take = rows === 'all' ? data.rows : data.rows.slice(0, rows);
   const list = [];
@@ -100,7 +101,7 @@ function createShop({ rows = 'all', hotlink = false } = {}) {
     if (state.challenge && kind !== 'home' && (!state.challengeKinds || state.challengeKinds.includes(kind))) return finish({ status: 403, headers: { 'content-type': 'text/html' }, body: CHALLENGE });
 
     if (method !== 'GET') return finish({ status: 405, headers: {}, body: '' });
-    if (kind === 'home') return finish({ status: 200, headers: { 'content-type': 'text/html; charset=UTF-8' }, body: HOME });
+    if (kind === 'home') return finish({ status: 200, headers: { 'content-type': 'text/html; charset=UTF-8', ...(csp ? { 'content-security-policy': csp } : {}) }, body: HOME });
     if (u.pathname.endsWith('/wc/store/v1/products')) return finish(products(u));
     if (u.pathname.endsWith('/wp/v2/product')) {
       const ids = String(u.searchParams.get('include') || '').split(',').map(Number).filter(Boolean);

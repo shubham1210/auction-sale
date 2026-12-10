@@ -42,6 +42,11 @@ Terms from [feature 001](../001-homepage-deals-feed/spec.md#terms-used-in-this-s
 - Q: When the tests run on the real shop, which browser session should they use: a logged-out test profile, the user's login saved once, or the user's everyday Chrome? → A: A logged-out, separate test profile. Nothing from the user's everyday session is used.
 - Q: When may the tests run on the real shop: only when the user starts them, also on a schedule, or only by hand outside busy hours? → A: Only when the user starts them, at a time they choose. They never run on their own.
 
+### Session 2026-12-11
+
+- Q: The shop's firewall refuses the automated test browser at its first page (two attempts, 2026-12-10). How is the real shop proved instead? → A: By a hand check in the user's everyday Chrome, after the stand-in tests pass. It is the user's own browsing with the store open, not an automated run, and they record what they see (quickstart step 5, "By hand"). Nothing automated ever runs in the everyday Chrome.
+- Q: What should photos do when Browse store can't start inside the shop's page and loads from GitHub Pages instead? → A: The same as the GitHub Pages page today. The store is still live, but the shop refuses pictures asked for from another address, so the cards say "Photo opens on the site" (FR-017).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Open Browse store and see what is in stock now, with every filter as today (Priority: P1)
@@ -147,7 +152,7 @@ When the user opens Clearance finder from GitHub Pages and a watcher tab is conn
 - **Price outside ₹50 to ₹1,59,300**: not in the list, as today.
 - **The store is open in two shop tabs**: the shop gets one whole-list read every 30 minutes, not one per tab.
 - **Watch hours** (`activeHours`, when set): outside them the watcher sends nothing, so new listings don't flow in. The store still checks what is on screen and brings the list up to date when opened, because the user is using it, the same way **Check now** works outside watch hours.
-- **The shop's page won't run the store inside the panel**: Browse store loads the page from GitHub Pages, as today. It is still live, reading through the watcher.
+- **The shop's page won't run the store inside the panel**: if the page hasn't started inside the shop's page within 12 seconds, Browse store loads it from GitHub Pages, as today. It is still live, reading through the watcher. On that address the shop refuses its pictures (hotlink protection), so photos behave as on the GitHub Pages page today: the cards say "Photo opens on the site" (FR-017).
 - **No storage in this browser** (private window, storage blocked): the store still goes live. It starts from the built-in list each time, because it can't keep the list for next time.
 - **Phones**: the same behaviour. A phone pauses a background tab, so the store catches up when the user comes back to it.
 - **A CSV upload while live**: it works as today. The live updates continue on top of it.
@@ -191,6 +196,10 @@ When the user opens Clearance finder from GitHub Pages and a watcher tab is conn
   - the categories, which still come from words in each title;
   - the market checks of 19–20 October 2026;
   - the watcher's Matches, New listings, alerts, Buy now, cart, speed boxes and phone layout.
+- **FR-017**: Photos MUST show as they do today, from the shop's current pictures:
+  - In Browse store, running inside the shop's page, every listing with a picture MUST show it, as New listings does.
+  - A picture that is gone (a listing sold since the list was read) MUST affect only its own card, which says "Photo opens on the site". It MUST NOT turn off the other photos.
+  - On the GitHub Pages address (the standalone page, or Browse store when it loads from there) photos MUST behave as today: shown if the shop serves them to that address, otherwise "Photo opens on the site" on every card.
 
 ### Key Entities
 
@@ -204,7 +213,7 @@ When the user opens Clearance finder from GitHub Pages and a watcher tab is conn
 
 ### Measurable Outcomes
 
-Each criterion is checked first against a stand-in shop on the user's computer. The stand-in can stage new listings, sell-outs, price changes, slow answers, refusals and the security check page on cue. Only when every check passes there do the checks run on the real shop. The real shop can't be made to refuse or to sell a listing on cue, so refusals and the security check page are proved on the stand-in only.
+Each criterion is checked first against a stand-in shop on the user's computer. The stand-in can stage new listings, sell-outs, price changes, slow answers, refusals and the security check page on cue. Only when every check passes there do the checks run on the real shop. The real shop can't be made to refuse or to sell a listing on cue, so refusals and the security check page are proved on the stand-in only. On the real shop, SC-001 to SC-004 and SC-007 are checked by hand in the user's everyday Chrome, because the shop refuses the automated test browser (Clarifications, 2026-12-11).
 
 - **SC-001**: Opening Browse store shows results within 2 seconds, every time.
 - **SC-002**: While the shop answers normally, within 5 minutes of opening the store, its in-stock count matches the shop's own count for the same price range within 1%, apart from listings that changed in the last minute.
@@ -235,7 +244,7 @@ Each criterion is checked first against a stand-in shop on the user's computer. 
 - **The shop's product lists** are read without login, the way Sync, the watcher and the README's notes describe. They are the same lists Sync reads today.
 - **Size**: the in-stock list is several thousand listings (7,342 in the built-in export, in a narrower price range). A whole-list read takes a few minutes, as Full refresh does. The page stays usable during it.
 - **Browser**: Chrome on the user's computer, which is the watcher's main setup. Phones work the same, within the limits of a phone browser.
-- **Testing**: automated tests drive the user's installed Chrome. The user asked for Playwright. They run against the stand-in shop first, then the real shop (see Success Criteria). The store reads the shop without the login, so the tests don't depend on it. On the real shop they use a separate test profile that is never logged in. Nothing from the user's everyday Chrome is used: no cookies, no login, no saved session. If the shop shows its security check page, the test stops and reports it. It never tries to get round it (FR-010). The real-shop run starts only when the user starts it, at a time they choose, and it never runs on its own or on a schedule. It keeps within SC-007's limits and stops at the first refusal. To prove SC-003 live, the user starts it during a busy period. The existing Node tests stay as they are, with nothing to install.
+- **Testing**: automated tests drive the user's installed Chrome. The user asked for Playwright. They run against the stand-in shop first, then the real shop (see Success Criteria). The store reads the shop without the login, so the tests don't depend on it. An automated run on the real shop uses a separate test profile that is never logged in. Nothing from the user's everyday Chrome is used: no cookies, no login, no saved session. The shop's firewall refused that browser at its first page on both attempts (2026-12-10), so the real-shop proof is a hand check: the user opens Browse store in their everyday Chrome and records what they see, as quickstart step 5 ("By hand") lists. Nothing automated runs in the everyday Chrome. If the shop shows its security check page, the test stops and reports it. It never tries to get round it (FR-010). The real-shop run starts only when the user starts it, at a time they choose, and it never runs on its own or on a schedule. It keeps within SC-007's limits and stops at the first refusal. To prove SC-003 live, the user starts it during a busy period. The existing Node tests stay as they are, with nothing to install.
 - **Out of scope**:
   - Buy now, or add to cart, inside the store; that is a possible follow-up;
   - the shop's condition grade and brand names, and filters for them; the user chose to keep the page as it is (Clarifications, 2026-12-10);

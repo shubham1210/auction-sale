@@ -102,15 +102,18 @@ Each entry is `{ at, kind, url, status }`.
 | T22 | Second visit after 15 min (clock): only listings that arrived in between show `New since last visit` and count in the filter. | FR-008 |
 | T23 | `index.html` with an old `bfa-sync.js` (1.1, routed): `Not live: this page's files are out of step…`; Sync works as today. | R13 |
 | T24 | Request budget: 30 min (clock) with the store on screen; the store's requests average 10 a minute or fewer. | SC-007 |
-| T25 | Stand-in with hotlink protection (pictures refused unless the referrer is the shop): Browse store shows the listings' photos, and no picture request is refused. | Photos, as today's skin |
-| T26 | One listing's picture missing (404): the other photos still show; only that card says `Photo unavailable`. | Photos |
+| T25 | Stand-in with hotlink protection (pictures refused unless the referrer is the shop): Browse store shows the listings' photos, and no picture request is refused. | FR-017 |
+| T26 | One listing's picture missing (404): the other photos still show; only that card says `Photo unavailable`. | FR-017 |
 | T27 | The page on its GitHub Pages address keeps asking for pictures with no referrer; with hotlink protection on, it turns photos off as today. | R13, today's behaviour |
 | T28 | `bfa-sync.js` arrives 4 s after the list is shown (a slower file host): the page goes live; it never says `out of step`. | R13 |
-| T29 | Hotlink protection on, and the 5 newest built-in listings' pictures gone (404), as on a weeks-old list: photos stay on in Browse store. | Photos |
+| T29 | Hotlink protection on, and the 5 newest built-in listings' pictures gone (404), as on a weeks-old list: photos stay on in Browse store. | FR-017 |
+| T30 | The shop's page stops the store page from starting inside it (`csp`): after 12 s Browse store loads it from GitHub Pages; it goes live through the watcher; with hotlink protection on, photos are off and the cards say `Photo opens on the site`, as on GitHub Pages today. | FR-012, FR-017, edge case |
 
 ## Real-shop run (`real-shop.spec.js`)
 
 It runs only with `BFA_REAL_SHOP=yes`, with one worker, headed, and the persistent profile `tests/browser/.profile/`, which is never logged in.
+
+The shop's firewall refused this run at its first page on both attempts (2026-12-10). Until it lets it through, the real-shop proof is the hand check in quickstart step 5, "By hand".
 
 - **Guard**: on a 403, 429 or 503 from the shop's product lists (`/wp-json/`) or a page load, or the security check page, the run stops at once with `stopped: the shop refused or asked for a security check`. Pictures the shop won't serve don't count; the page already shows `Photo unavailable` for them.
 - **The watcher**: it keeps its default speeds. The run doesn't change the boxes.

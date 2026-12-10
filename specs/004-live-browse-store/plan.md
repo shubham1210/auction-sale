@@ -134,6 +134,7 @@ Gate result: **PASS**, before and after design. One justified addition, the deve
 | `cardHTML()` (619–631) | `sold` class and **Sold out** badge. The badge wording changes while live. | FR-006, FR-008 |
 | `render()` (632–645) | Drops `sold` groups and renumbers before filtering. Observes the new cards for on-screen checks. | R5, R6 |
 | `openItem()` (788–818) | Check line, **Sold out** badge, live wording. Queues the item's check first. | FR-004 |
+| Pictures (line numbers on this branch): `IMG_REF`, new, next to `PAGE_ORIGIN`/`ON_SHOP` (920); the `<img>` tags in `imgTag()` (543), `buildRail()` (668), `openItem()` (801) and `similar()` (817); `probe()` (848) | Inside Browse store (`ON_SHOP`) pictures go with the browser's normal referrer, and `probe()` sets photos on without a test; a picture that fails affects only its card. On GitHub Pages, as today. Added after the first real-shop tries. | FR-017, T056, T058 |
 | `syncInfo()` (908–914), `startSync()` (919–934) | While live: the info text, **Re-read the whole shop now** starting the live read, and **Sync new items** hidden. Otherwise as today. | FR-013 |
 | `cleanSyncRows()` (949–955) | Keeps `id`. | data-model §1 |
 | Message listener (1004–1015) | `shown`. While live, `live` snapshots are applied (R6) instead of feeding the banner. | FR-003 |
