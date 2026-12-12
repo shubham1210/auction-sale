@@ -129,7 +129,72 @@ async function watcherIdle(page, timeout = 90000) {
 /** Requests of the given kinds in the stand-in's log, optionally since a time. */
 const kinds = (shop, ks, since = 0) => shop.log().filter((e) => ks.includes(e.kind) && e.at >= since);
 
+// ---------------- feature 005 (specs/005-store-layout-cart/contracts/browser-tests.md) ----------------
+
+/** On a computer the watcher's status, speed boxes and buttons start folded: open them (nothing to do if open). */
+async function openControls(page) {
+  const folded = await page.evaluate(() => !!document.getElementById('bfa-w')?.shadowRoot?.querySelector('.panel.fold'));
+  if (!folded) return;
+  await page.locator('#bfa-w [data-a="fold"]').click();
+  await expect(page.locator('#bfa-w .status')).toBeVisible();
+}
+
+/** The GitHub Pages copy of the page in a context of its own (a phone when `phone`). `frame` is its main frame. */
+async function standalone(browser, { width = 1440, height = 900, phone = false, ua = null, shop = null, dataRows = 400 } = {}) {
+  const context = await browser.newContext({
+    viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true } : {}), ...(ua ? { userAgent: ua } : {}),
+  });
+  shop = shop || require('./shop-stand-in').createShop({ rows: dataRows });
+  const { blocked } = await setup(context, shop, { dataRows });
+  const page = await context.newPage();
+  await page.goto(FINDER);
+  await page.waitForSelector('#grid .card');
+  return { context, page, frame: page.mainFrame(), shop, blocked };
+}
+
+/** What the layout tests measure, in one go. Only what is on screen counts for fonts and buttons. */
+const layout = (frame) => frame.evaluate(() => {
+  const W = innerWidth, de = document.documentElement;
+  const onScreen = (el) => {
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    return r.width > 1 && r.height > 1 && cs.visibility !== 'hidden' && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < W;
+  };
+  const margins = (sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    return { left: Math.round(r.left + parseFloat(cs.paddingLeft)), right: Math.round(W - r.right + parseFloat(cs.paddingRight)) };
+  };
+  const f = document.getElementById('filters'), grid = document.getElementById('grid');
+  const cards = [...grid.querySelectorAll('article.card')];
+  let minFont = 99, minFontAt = '', minButton = 99, minButtonAt = '', minInputFont = 99;
+  const name = (el) => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (typeof el.className === 'string' && el.className ? '.' + el.className.trim().split(/\s+/).join('.') : '');
+  for (const el of document.body.querySelectorAll('*')) {
+    if (!onScreen(el)) continue;
+    const ownText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+    if (ownText && !el.closest('.sr')) { const fs = parseFloat(getComputedStyle(el).fontSize); if (fs < minFont) { minFont = fs; minFontAt = name(el); } }
+    // Text styled as a link (a card's title, "Show all", "Clear all") isn't a button to tap at 40 px.
+    if (el.matches('button, select, .achip') && !el.matches('.ct button, .linkbtn, .clearall')) {
+      const h = el.getBoundingClientRect().height;
+      if (h < minButton) { minButton = h; minButtonAt = name(el); }
+    }
+    if (el.matches('input:not([type="checkbox"]):not([type="radio"]), select')) minInputFont = Math.min(minInputFont, parseFloat(getComputedStyle(el).fontSize));
+  }
+  return {
+    W, docScroll: de.scrollWidth, docClient: de.clientWidth,
+    filtersScroll: f ? f.scrollWidth : 0, filtersClient: f ? f.clientWidth : 0,
+    bar: margins('.bar'), page: margins('.page'), footer: margins('footer'),
+    cols: getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length,
+    cardWidths: cards.slice(0, 24).map((c) => Math.round(c.getBoundingClientRect().width)),
+    gridLeft: Math.round(grid.getBoundingClientRect().left), firstCardLeft: cards[0] ? Math.round(cards[0].getBoundingClientRect().left) : null,
+    firstCardTop: cards[0] ? Math.round(cards[0].getBoundingClientRect().top) : null,
+    firstCardBottom: cards[0] ? Math.round(cards[0].getBoundingClientRect().bottom) : null,
+    minFont, minFontAt, minButton: Math.round(minButton * 10) / 10, minButtonAt, minInputFont,
+  };
+});
+
 module.exports = {
   ROOT, FINDER, setup, routeFinder, startWatcher, storeFrame, openStore, header, waitHeader, waitLive, liveState,
   storeLinks, storeUnits, cardTops, cardFor, hideStoreBy, showStoreAgain, kinds, fromMain, watcherIdle,
+  openControls, standalone, layout,
 };

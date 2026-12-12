@@ -28,8 +28,9 @@ const item = (id, price, inStock = true, regular = price * 2) => ({
   is_in_stock: inStock, is_purchasable: inStock,
 });
 
-check('BFASync.live exists, version 1.2', () => {
-  assert.strictEqual(B.version, '1.2');
+check('BFASync.live exists, version 1.3 (feature 005: grades)', () => {
+  assert.strictEqual(B.version, '1.3');
+  for (const f of ['gradeOf', 'levelOf']) assert.strictEqual(typeof B[f], 'function', `${f} missing`);
   for (const f of ['newer', 'fromRows', 'fromGone', 'byIdAnswer', 'afterFullRead', 'backoffMs', 'visit']) {
     assert.strictEqual(typeof L[f], 'function', `${f} missing`);
   }
@@ -170,6 +171,60 @@ check('run() without knownDates asks for every date, as before', async () => {
   const res = await B.run({ fetch: fake, retries: 0 });
   assert.strictEqual(urls.filter((x) => x.includes('/wp/v2/product')).length, 1);
   assert.strictEqual(res.rows[0].pub, '2026-12-04T00:00:00Z');
+});
+
+// ---------------- feature 005: condition grades (specs/005-store-layout-cart/contracts/bfa-sync.md) ----------------
+const W = require('../flash-sale-capture.js');
+const cond = (name, how = 'taxonomy') => ({ id: 9, name: 'Condition', ...(how === 'taxonomy' ? { taxonomy: 'pa_condition' } : {}), has_variations: false, terms: [{ id: 1, name, slug: 'x', default: false }] });
+
+check('L12 gradeOf reads the grade as the watcher\'s conditionOf does', () => {
+  const products = [
+    { attributes: [] },
+    {},
+    { attributes: [cond('Prime &gt; Good Condition')] },
+    { attributes: [cond('Brand:Interio By GodrejCondition:Prime > Good Condition', 'name')] },
+    { attributes: [{ taxonomy: 'pa_brand', name: 'Brand', terms: [{ name: 'Sony' }] }] },
+    { attributes: [{ taxonomy: 'pa_brand', name: 'Brand', terms: [{ name: 'Sony' }] }, cond('Prime >  Superb   Condition')] },
+  ];
+  for (const p of products) assert.strictEqual(B.gradeOf(p), W.conditionOf(p), JSON.stringify(p));
+  assert.strictEqual(B.gradeOf(products[2]), 'Prime > Good Condition');
+  assert.strictEqual(B.gradeOf(products[3]), 'Prime > Good Condition');
+  assert.strictEqual(B.gradeOf(products[0]), '');
+});
+
+check('L13 levelOf: the quality word the Condition filter lists', () => {
+  const table = [
+    ['Prime > Good Condition', 'Good'], ['Prime > Superb Condition', 'Superb'], ['Good Condition', 'Good'],
+    ['like new', 'Like new'], ['Superb', 'Superb'], ['', ''], [undefined, ''],
+  ];
+  for (const [g, lv] of table) assert.strictEqual(B.levelOf(g), lv, String(g));
+});
+
+check('L14 fromRows reports the listings whose known grade changed, and never an unknown one', () => {
+  const us = units(unit({ u: 'a', g: '' }), unit({ u: 'b', g: 'Good Condition' }), unit({ u: 'c', g: 'Good Condition' }), unit({ u: 'd' }));
+  const rs = [row({ u: 'a', g: 'Prime > Superb Condition' }), row({ u: 'b', g: 'Good Condition' }), row({ u: 'c' }), row({ u: 'd', g: '' })];
+  const ch = L.fromRows(us, rs, 1000);
+  assert.deepStrictEqual(ch.graded, [{ u: 'a', g: 'Prime > Superb Condition' }]);
+});
+
+check('L15 byIdAnswer gives each in-stock listing its grade when the answer carries attributes', () => {
+  const a = { ...item(1, 100000), attributes: [cond('Prime > Superb Condition')] }, b = item(2, 100000);
+  const ans = L.byIdAnswer([1, 2], [a, b], 1000);
+  assert.strictEqual(ans.ok, true);
+  assert.strictEqual(ans.inStock.get(1).g, 'Prime > Superb Condition');
+  assert.strictEqual('g' in ans.inStock.get(2), false);
+});
+
+check('L16 the watcher passes on a grade only for listings it has read through the listings API', () => {
+  const feed = [
+    { id: 1, link: 'https://buyfromauction.in/product/a/', name: 'A', price: 100, mrp: 200, inStock: true, cond: 'Good Condition' },
+    { id: 2, link: 'https://buyfromauction.in/product/b/', name: 'B', price: 100, mrp: 200, inStock: true, pend: 1 },
+    { id: 3, link: 'https://buyfromauction.in/product/c/', name: 'C', price: 100, mrp: 200, inStock: true },
+  ];
+  const { rows } = W.finderSnapshot(feed, []);
+  assert.strictEqual(rows[0].g, 'Good Condition');
+  assert.strictEqual('g' in rows[1], false);
+  assert.strictEqual(rows[2].g, '');
 });
 
 Promise.all(pending).then(() => {
