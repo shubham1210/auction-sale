@@ -102,6 +102,26 @@
     return text.replace(/<[^>]*>/g, "").replace(/&#0?38;|&amp;/g, "&").replace(/&#8211;/g, "–").replace(/&#8217;/g, "’").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
   }
 
+  /* ---------- Condition grades (feature 005, specs/005-store-layout-cart/contracts/bfa-sync.md) ---------- */
+  // The shop's Condition attribute (pa_condition), read as the watcher's conditionOf() does: what follows the
+  // last "Condition:" ("Brand:…Condition:Prime > Good Condition" gives "Prime > Good Condition"). "" when none.
+  const ENT = { gt: ">", lt: "<", amp: "&", quot: '"', apos: "'", nbsp: " " };
+  function gradeOf(p) {
+    const attrs = p && Array.isArray(p.attributes) ? p.attributes : [];
+    const a = attrs.find((x) => x && (x.taxonomy === "pa_condition" || /^condition$/i.test(x.name || "")));
+    if (!a) return "";
+    const raw = (Array.isArray(a.terms) ? a.terms : []).map((t) => (t && t.name) || "").join(", ")
+      .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n))
+      .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
+      .replace(/&([a-z]+);/gi, (m, n) => ENT[n.toLowerCase()] ?? m);
+    return raw.split(/condition\s*:/i).pop().replace(/\s+/g, " ").trim();
+  }
+  // The level the Condition filter lists: the last part after ">", without the word "Condition".
+  function levelOf(g) {
+    const last = String(g == null ? "" : g).split(">").pop().replace(/\s*\bcondition\s*$/i, "").replace(/\s+/g, " ").trim();
+    return last ? last.charAt(0).toUpperCase() + last.slice(1) : "";
+  }
+
   /**
    * Reads in-stock products in the price range.
    * since (optional ISO date): only products published after that moment.
@@ -136,7 +156,7 @@
       order: "asc",
       before: syncedAt,
       date_column: "date",
-      _fields: "id,name,permalink,prices,images"
+      _fields: "id,name,permalink,prices,images,attributes"
     };
     if (o.since) params.after = new Date(o.since).toISOString();
 
@@ -212,7 +232,7 @@
       const link = String(p.permalink || "");
       if (!title || !link || !(sale > 0) || !(reg > 0)) continue;
       const img = p.images && p.images[0] && (p.images[0].src || p.images[0].thumbnail) || "";
-      rows.push({ id, t: title, s: Math.round(sale), r: Math.round(Math.max(reg, sale)), u: link, img: /^https?:\/\//.test(img) ? img : "", pub: published.get(id) || (known && known.get(id)) || "" });
+      rows.push({ id, t: title, s: Math.round(sale), r: Math.round(Math.max(reg, sale)), u: link, img: /^https?:\/\//.test(img) ? img : "", pub: published.get(id) || (known && known.get(id)) || "", g: gradeOf(p) });
     }
     progress({ phase: "Done", done: 1, total: 1 });
     return { rows, total: rows.length, syncedAt, warnings, mode: o.since ? "new" : "full" };
@@ -240,7 +260,7 @@
 
     // Rows from the watcher (each with its own `at`) or from a whole-list read (`at` = the read's start).
     fromRows(units, rows, at) {
-      const added = [], priced = [], back = [], seen = [], done = new Set();
+      const added = [], priced = [], back = [], seen = [], graded = [], done = new Set();
       for (const r of Array.isArray(rows) ? rows : []) {
         if (!r || typeof r !== "object") continue;
         const u = String(r.u || ""), s = Math.round(Number(r.s)), rg = Math.round(Number(r.r));
@@ -250,12 +270,14 @@
         const row = Object.assign({}, r, { u, s, r: Math.max(rg || s, s), at: when });
         const x = units && units.get(u);
         if (!x) { added.push(row); continue; }
+        // A known grade that differs (feature 005). Grades don't go stale, so this doesn't wait for newer news.
+        if (x.inStock !== false && typeof r.g === "string" && r.g !== (x.g || "")) graded.push({ u, g: r.g });
         if (!live.newer(x, row)) continue;
         if (x.inStock === false) { back.push(row); continue; }
         seen.push({ u, at: when });
         if (x.s !== row.s || x.r !== row.r) priced.push({ u, id: Number(r.id) || x.id || 0, s: row.s, r: row.r, at: when });
       }
-      return { added, priced, back, seen };
+      return { added, priced, back, seen, graded };
     },
 
     // The watcher's `gone` list: [{ u, at }] of listings it saw sold out.
@@ -284,7 +306,7 @@
         const mu = Number.isInteger(Number(pr.currency_minor_unit)) ? Number(pr.currency_minor_unit) : 2;
         const s = Math.round(Number(pr.price) / 10 ** mu), r = Math.round(Number(pr.regular_price || pr.price) / 10 ** mu);
         got.add(id);
-        if (p.is_in_stock && p.is_purchasable && s > 0) inStock.set(id, { s, r: Math.max(r || s, s) });
+        if (p.is_in_stock && p.is_purchasable && s > 0) inStock.set(id, Object.assign({ s, r: Math.max(r || s, s) }, Array.isArray(p.attributes) ? { g: gradeOf(p) } : {}));
         else sold.push(id);
       }
       for (const id of asked) if (!got.has(id)) sold.push(id);
@@ -324,7 +346,7 @@
     },
   };
 
-  const api = { run, toCSV, live, defaults: DEFAULTS, version: "1.2" };
+  const api = { run, toCSV, live, gradeOf, levelOf, defaults: DEFAULTS, version: "1.3" };
   if (typeof window !== "undefined") window.BFASync = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 

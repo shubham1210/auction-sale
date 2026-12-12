@@ -9,15 +9,19 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..', '..');
 const SHOP = 'https://buyfromauction.in';
 const GIF = Buffer.from('R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==', 'base64');
-// A home page the watcher reads as the shop's (one product tag, outside every section) with no listings in it:
+// A home page the watcher reads as the shop's (one product tag, outside every section) with no listings in it,
+// and a viewport tag like the shop's, so a phone lays it out at the phone's width (feature 005):
 // the real fixtures carry product IDs outside the catalogue, which would add stray listings.
-const HOME = '<!DOCTYPE html><html><head><title>BuyFromAuction</title></head><body class="home page"><div id="content"><ul><li class="product type-product post-0 status-publish"></li></ul></div><!-- #content --></body></html>';
+const HOME = '<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>BuyFromAuction</title></head><body class="home page"><div id="content"><ul><li class="product type-product post-0 status-publish"></li></ul></div><!-- #content --></body></html>';
 const CHALLENGE = '<!DOCTYPE html><html><head><title>Just a moment...</title></head><body><script src="/cdn-cgi/challenge-platform/h/b/orchestrate/jsch/v1"></script></body></html>';
-const STORE_CHECK_FIELDS = 'id,prices,is_in_stock,is_purchasable';
+// The store's checks by ID. Feature 005 adds `attributes` (the condition grade) to them.
+const STORE_CHECK_FIELDS = /^id,prices,is_in_stock,is_purchasable(,attributes)?$/;
+// grades: true gives listings a Condition attribute by ID (feature 005); off, `attributes` is [] as before.
+const GRADES = ['Prime > Superb Condition', 'Prime > Good Condition', 'Good Condition', ''];
 
 // hotlink: like the real shop, refuse pictures (403) unless they are asked for from the shop's own pages (Referer).
 // csp: a Content-Security-Policy for the home page, e.g. one that stops the store page from starting inside it.
-function createShop({ rows = 'all', hotlink = false, csp = '' } = {}) {
+function createShop({ rows = 'all', hotlink = false, csp = '', grades = false } = {}) {
   const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data.json'), 'utf8'));
   const take = rows === 'all' ? data.rows : data.rows.slice(0, rows);
   const list = [];
@@ -31,15 +35,17 @@ function createShop({ rows = 'all', hotlink = false, csp = '' } = {}) {
     }
   }
   const byId = new Map(list.map((p) => [p.id, p]));
-  const state = { refuse: null, challenge: false, slow: null, shift: null, missing: new Set() };
+  const state = { refuse: null, challenge: false, slow: null, shift: null, missing: new Set(), grades: !!grades, cart: [] };
+  const gradeOf = (p) => (p.grade != null ? p.grade : state.grades ? GRADES[p.id % 4] : '');
   const entries = [];
 
   const kindOf = (u) => {
     const q = u.searchParams, p = u.pathname;
     if (p === '/' || p === '') return 'home';
+    if (p === '/cart/' || p === '/cart') return 'cart';
     if (p.endsWith('/wp/v2/product')) return 'dates';
     if (p.endsWith('/wc/store/v1/products')) {
-      if (q.get('include') && q.get('_fields') === STORE_CHECK_FIELDS) return 'store-check';
+      if (q.get('include') && STORE_CHECK_FIELDS.test(q.get('_fields') || '')) return 'store-check';
       if (q.get('include')) return 'watch-byid';
       if ((q.get('orderby') === 'id' && q.has('min_price')) || (q.get('per_page') === '1' && q.get('_fields') === 'prices')) return 'full-read';
       if (q.get('orderby') === 'date' && q.get('order') === 'desc') return 'newest';
@@ -50,7 +56,9 @@ function createShop({ rows = 'all', hotlink = false, csp = '' } = {}) {
     id: p.id, name: p.name, permalink: `${SHOP}/product/${p.slug}/`,
     prices: { price: String(p.s * 100), regular_price: String(p.r * 100), sale_price: String(p.s * 100), currency_minor_unit: 2, currency_code: 'INR' },
     images: p.img ? [{ src: `${SHOP}/wp-content/uploads/${p.img}`, thumbnail: `${SHOP}/wp-content/uploads/${p.img}` }] : [],
-    is_in_stock: p.inStock, is_purchasable: p.inStock, categories: [], attributes: [],
+    is_in_stock: p.inStock, is_purchasable: p.inStock, categories: [],
+    attributes: gradeOf(p) ? [{ id: 9, name: 'Condition', taxonomy: 'pa_condition', has_variations: false,
+      terms: [{ id: 100 + GRADES.indexOf(gradeOf(p)), name: gradeOf(p), slug: gradeOf(p).toLowerCase().replace(/[^a-z]+/g, '-'), default: false }] }] : [],
   });
   const json = (status, body, headers = {}) => ({ status, headers: { 'content-type': 'application/json; charset=UTF-8', ...headers }, body: JSON.stringify(body) });
 
@@ -113,6 +121,14 @@ function createShop({ rows = 'all', hotlink = false, csp = '' } = {}) {
       if (!p) return finish({ status: 404, headers: { 'content-type': 'text/html' }, body: 'Not found' });
       return finish({ status: 200, headers: { 'content-type': 'text/html' }, body: `<html><body><p class="stock">${p.inStock ? 'In stock' : 'Out of stock'}</p></body></html>` });
     }
+    // The cart (feature 005): ?add-to-cart=<id> puts one unit in, if it is in stock and not in the cart yet, as the
+    // shop does for a listing with one unit. Either way the page lists the cart.
+    if (kind === 'cart') {
+      const id = Number(u.searchParams.get('add-to-cart')) || 0, p = byId.get(id);
+      if (p && p.inStock && !state.cart.some((c) => c.id === id)) state.cart.push({ id, at: Date.now() });
+      return finish({ status: 200, headers: { 'content-type': 'text/html; charset=UTF-8' },
+        body: `<!DOCTYPE html><html><head><title>Cart</title></head><body class="woocommerce-cart"><ul class="cart">${state.cart.map((c) => `<li data-id="${c.id}">${c.id}</li>`).join('')}</ul></body></html>` });
+    }
     if (u.pathname.startsWith('/wp-content/uploads/')) {
       if (state.missing.has(u.pathname)) return finish({ status: 404, headers: { 'content-type': 'text/html' }, body: 'Not found' });
       if (hotlink && !/^https:\/\/(www\.)?buyfromauction\.in\//.test(headers.referer || '')) return finish({ status: 403, headers: { 'content-type': 'text/html' }, body: '<h1>403 Forbidden</h1>' });
@@ -137,6 +153,13 @@ function createShop({ rows = 'all', hotlink = false, csp = '' } = {}) {
       return ids;
     },
     reprice(id, s) { const p = byId.get(id); if (p) p.s = s; return p; },
+    /** Turn the made-up grades on or off for every listing (feature 005). */
+    grades(on = true) { state.grades = !!on; },
+    /** One listing's grade: a text, or '' for none; null goes back to the made-up one. */
+    grade(id, text) { const p = byId.get(id); if (p) p.grade = text; return p; },
+    gradeOf(id) { const p = byId.get(id); return p ? gradeOf(p) : ''; },
+    cart() { return state.cart.map((c) => ({ ...c })); },
+    emptyCart() { state.cart.length = 0; },
     missingImage(path) { state.missing.add(path); },
     refuse({ status = 403, count = null, ms = null, kinds = null } = {}) {
       state.refuse = { status, count, until: ms == null ? null : Date.now() + ms, kinds };

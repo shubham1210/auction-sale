@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         BuyFromAuction Deal Watcher
 // @namespace    bfa-deal-watcher
-// @version      2.10.0
-// @description  Reads BuyFromAuction's home page every 5 seconds for Deals of the Day and checks its newest listings every 10 seconds (you can change both), shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click. A Browse store tab shows the Clearance finder page, kept live from the shop.
+// @version      2.11.0
+// @description  Reads BuyFromAuction's home page every 5 seconds for Deals of the Day and checks its newest listings every 10 seconds (you can change both), shows them in a live feed, alerts with sound and a desktop pop-up when a watched product is in stock, and opens checkout in one click. A Browse store tab shows the Clearance finder page, kept live from the shop, with a Condition filter and Add to cart; Controls folds the status away.
 // @match        https://buyfromauction.in/*
 // @match        https://www.buyfromauction.in/*
 // @match        http://buyfromauction.in/*
@@ -620,6 +620,7 @@
       rows.push({
         id: x.id, t: x.name, s: x.price, r: Math.max(x.mrp || 0, x.price), u: x.link, img: x.big || x.img || '',
         pub: first ? new Date(first).toISOString().slice(0, 10) : '', at,
+        ...(x.pend ? {} : { g: x.cond || '' }),      // the condition grade, once a listings read has shown it (feature 005)
       });
     }
     return { rows, gone };
@@ -687,7 +688,8 @@
   let apiFed = view.feed.length > 0;
   let viewJson = '';
   const saveView = () => { const j = JSON.stringify(view); if (j !== viewJson && store(VIEW, j)) viewJson = j; };
-  const prefs = load(PREFS, { tab: 'matches', min: false, big: false, feedSeen: 0, feedSort: 'new', feedCondQ: '', feedPics: '', feedBrand: '' });
+  // fold: on a computer the status, speed boxes and buttons start folded into the top bar (feature 005).
+  const prefs = load(PREFS, { tab: 'matches', min: false, big: false, fold: true, feedSeen: 0, feedSort: 'new', feedCondQ: '', feedPics: '', feedBrand: '' });
   const savePrefs = () => store(PREFS, prefs);
   // Up to 2.5, New listings had a Condition menu (one exact condition) and an "In stock" tick box. It now
   // always shows what's in stock, and the condition is typed.
@@ -1820,6 +1822,17 @@
   @media (prefers-reduced-motion:reduce){.dot.busy{animation:none}}
   .hbtn{font:inherit;font-size:13px;font-weight:600;color:inherit;background:transparent;border:1px solid rgba(255,255,255,.4);border-radius:7px;padding:3px 10px;cursor:pointer}
   .hbtn:hover{background:rgba(255,255,255,.12)}
+  /* Feature 005, computers only: Controls folds the status, speed boxes and buttons into the top bar, whose line turns
+     amber on a problem; the alert line sits in the row with Check now. The phone layout doesn't change. */
+  .panel.fold:not(.phone) .status{display:none}
+  .phone .foldbtn{display:none}
+  .sum.warn{color:#F0B429;opacity:1;font-weight:600}
+  .panel:not(.phone) .controls .alerts{display:inline-flex;align-items:center;gap:8px;padding:0;border:0;background:none;font-size:13px;font-weight:400;color:var(--muted)}
+  .panel:not(.phone) .controls .alerts .msg{flex:none;white-space:nowrap}
+  .panel:not(.phone) .controls .alerts.off .msg{background:var(--warn-bg);color:var(--warn-ink);font-weight:600;border-radius:999px;padding:2px 8px}
+  /* Big view: the status text keeps room; the longer controls row wraps instead of squeezing it. */
+  .panel.big:not(.phone) .status{grid-template-columns:minmax(480px,1fr) auto}
+  .panel.big:not(.phone) .controls{justify-content:flex-end}
   .status{padding:12px 14px;border-bottom:1px solid var(--line)}
   .state{font-size:17px;font-weight:700;line-height:1.3}
   .sub{margin-top:3px;font-size:14px;color:var(--muted)}
@@ -2012,6 +2025,7 @@
       <span class="dot" aria-hidden="true"></span>
       <span class="title">Deal watcher</span>
       <span class="sum"></span>
+      <button class="hbtn foldbtn" data-a="fold" type="button" aria-expanded="false" title="Show or hide the status, the speed boxes and the buttons">Controls ▾</button>
       <button class="hbtn" data-a="big" type="button">Big view</button>
       <button class="hbtn" data-a="min" type="button">Hide</button>
     </header>
@@ -2131,12 +2145,14 @@
       homeSec: $('.every input[data-f="home"]'), homePar: $('.every select[data-f="homepar"]'),
       alerts: $('.alerts'), alertsMsg: $('.alerts .msg'), alertsBtn: $('.alerts .btn'), note: $('.note'),
       tabs: [...root.querySelectorAll('.tab')], matches: $('[data-list="matches"]'), feed: $('[data-list="feed"]'),
-      jump: $('.jump'), bigBtn: $('[data-a="big"]'), minBtn: $('[data-a="min"]'), optsBtn: $('[data-a="opts"]'),
+      jump: $('.jump'), bigBtn: $('[data-a="big"]'), minBtn: $('[data-a="min"]'), optsBtn: $('[data-a="opts"]'), foldBtn: $('[data-a="fold"]'),
       tools: $('.tools'), q: $('.tools .q'), sort: $('.tools .sort'), shown: $('.shown'),
       condq: $('.tools .condq'), conds: $('#bfa-conds'), pics: $('.tools .pics'), brand: $('.tools .brand'), clearBtn: $('.tools .clearfeed'),
       watch: $('.watch'), addkw: $('.addkw'), kw: $('.addkw .kw'), chips: $('.chips'), store: $('[data-list="store"]'),
     };
     ui.panel.classList.toggle('phone', isPhone());
+    // On a computer the alert line joins the row with Check now (feature 005); on a phone it keeps its own row.
+    if (!isPhone()) $('.controls').insertBefore(ui.alerts, $('.controls [data-a="scan"]'));
     storeFrame = null; storeStage = '';
     matchesHtml = null; condOptions = null; chipsHtml = null;
     if (!Object.hasOwn(SORTS, prefs.feedSort)) prefs.feedSort = 'new';
@@ -2191,6 +2207,7 @@
       case 'min': setMin(!minimized); break;
       case 'big': setBig(!prefs.big); break;
       case 'opts': ui.optsBtn.setAttribute('aria-expanded', String(ui.panel.classList.toggle('opts'))); break;     // the phone layout only
+      case 'fold': prefs.fold = !prefs.fold; savePrefs(); applyLayout(); render(); break;                         // computers only
       case 'alerts': alertsAction(el.dataset.kind); break;
       case 'top': ui.feed.scrollTo({ top: 0, behavior: 'smooth' }); break;     // reaching the top clears the pill
       case 'finder': openFinder(); break;
@@ -2349,6 +2366,11 @@
     ui.minBtn.textContent = minimized ? 'Show' : 'Hide';
     ui.bigBtn.textContent = prefs.big ? 'Small view' : 'Big view';
     ui.bigBtn.hidden = minimized;
+    const fold = !!prefs.fold && !isPhone();
+    ui.panel.classList.toggle('fold', fold);
+    ui.foldBtn.textContent = fold ? 'Controls ▾' : 'Controls ▴';
+    ui.foldBtn.setAttribute('aria-expanded', String(!fold));
+    ui.foldBtn.hidden = minimized;
   }
   function setBig(big) {
     prefs.big = big; savePrefs();
@@ -2398,7 +2420,7 @@
     const win = windowAt();
     const next = nextAt ? untilTxt(nextAt) : 'soon';
     const home = homeTxt(), withHome = (s) => (home ? `${home} · ${s}` : s);
-    let tone = 'live', title, sub;
+    let tone = 'live', title, sub, short;
     if (status.standby) {
       tone = 'idle'; title = 'Standing by';
       sub = 'Another buyfromauction.in tab is doing the checks; this one shows the same results.';
@@ -2421,6 +2443,7 @@
         every != null && every > gapSec * 1.25 && every - gapSec > 2 && `a new copy about every ${Math.round(every)} s`].filter(Boolean).join('; ');
       title = `Watching · home page every ${+gapSec.toFixed(1)} sec${homeNote ? ` (${homeNote})` : ''} · listings every ${SETTINGS.intervalSec} sec`;
       sub = withHome(`${running ? 'Checking now…' : `Next check ${next}`}${status.last ? ` · ${lastCheckTxt()}` : ''}`);
+      short = `Watching · home ${+gapSec.toFixed(1)} s · listings ${SETTINGS.intervalSec} s${homeFailing() && home ? ` · ${home}` : ''}`;
     }
     ui.dot.className = `dot ${tone}${running ? ' busy' : ''}`;
     setText(ui.state, title);
@@ -2430,7 +2453,10 @@
       nl && `normal home page load at ${clock(nl.at)}: the shop answered in ${secsTxt(nl.ttfbMs)}, the page in ${secsTxt(nl.ms)}`].filter(Boolean).join(' · ');
     const unread = feedUnread();
     const counts = [view.matches.length && plural(view.matches.length, 'match', 'matches'), unread && `${unread} new`].filter(Boolean);
-    setText(ui.sum, minimized ? counts.join(' · ') || title : '');
+    // Folded (feature 005): the top bar carries the status, amber on any problem the pane would show.
+    const al = alertsInfo(), folded = !minimized && ui.panel.classList.contains('fold');
+    setText(ui.sum, minimized ? counts.join(' · ') || title : folded ? (short || title) + (al.off ? ` · ${al.short}` : '') : '');
+    ui.sum.classList.toggle('warn', folded && (tone === 'warn' || tone === 'bad' || al.off));
   }
   function lastCheckTxt() {
     const s = status;
@@ -2484,19 +2510,22 @@
     const perm = popupsWork() ? Notification.permission : 'unsupported';
     const muted = SETTINGS.sound && navigator.userActivation && !navigator.userActivation.hasBeenActive;
     if (SETTINGS.desktopNotify && perm === 'default')
-      return { off: true, kind: 'perm', btn: 'Turn on alerts', msg: 'Desktop alerts are off. Turn them on so a match pops up even when this tab is hidden.' };
+      return { off: true, kind: 'perm', btn: 'Turn on alerts', short: 'Desktop alerts off', msg: 'Desktop alerts are off. Turn them on so a match pops up even when this tab is hidden.' };
     if (muted)
-      return { off: true, kind: 'sound', btn: 'Turn on sound', msg: 'The alert sound stays muted until you click this page once (a browser rule).' };
+      return { off: true, kind: 'sound', btn: 'Turn on sound', short: 'Sound muted', msg: 'The alert sound stays muted until you click this page once (a browser rule).' };
     if (SETTINGS.desktopNotify && perm === 'denied')
-      return { off: true, kind: 'test', btn: 'Test sound', msg: 'Desktop alerts are blocked for this site. Allow notifications from the icon left of the address bar.' };
+      return { off: true, kind: 'test', btn: 'Test sound', short: 'Pop-ups blocked', msg: 'Desktop alerts are blocked for this site. Allow notifications from the icon left of the address bar.' };
     const parts = [SETTINGS.sound && `${SETTINGS.soundSec ?? 2}-second sound`, canNotify() && 'desktop pop-up'].filter(Boolean);
     const noPopups = SETTINGS.desktopNotify && !popupsWork() ? " This browser can't show pop-ups, so keep this tab open in front." : '';
-    return { off: false, kind: 'test', btn: 'Test alert', msg: parts.length ? `Alerts on: ${parts.join(' + ')}.${noPopups}` : 'Sound and desktop alerts are switched off in SETTINGS.' };
+    return { off: false, kind: 'test', btn: 'Test alert', short: parts.length ? 'Alerts on' : 'Alerts off in SETTINGS', msg: parts.length ? `Alerts on: ${parts.join(' + ')}.${noPopups}` : 'Sound and desktop alerts are switched off in SETTINGS.' };
   }
   function renderAlerts() {
     const a = alertsInfo();
     ui.alerts.classList.toggle('off', a.off);
-    setText(ui.alertsMsg, a.msg);
+    // On a computer the line sits beside Check now: a short label, with the full message on hover (feature 005).
+    const phone = isPhone();
+    setText(ui.alertsMsg, phone ? a.msg : a.short);
+    if (!phone) ui.alertsMsg.title = ui.alertsBtn.title = a.msg;
     setText(ui.alertsBtn, a.btn);
     ui.alertsBtn.dataset.kind = a.kind;
   }

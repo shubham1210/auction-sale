@@ -36,7 +36,7 @@ a{color:var(--accent)}
 
 /* header */
 .top{position:sticky;top:env(safe-area-inset-top,0px);z-index:30;background:var(--surface);border-bottom:1px solid var(--line)}
-.bar{max-width:1320px;margin:0 auto;padding:12px 20px;display:grid;grid-template-columns:auto 1fr auto;gap:20px;align-items:center}
+.bar{padding:12px 24px;display:grid;grid-template-columns:auto 1fr auto;gap:20px;align-items:center}
 .brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink)}
 .brand .mark{width:38px;height:38px;border-radius:50%;background:var(--sticker);color:var(--sticker-ink);display:grid;place-items:center;font-weight:800;font-stretch:120%;font-size:14px;transform:rotate(-10deg)}
 .brand b{display:block;font-size:19px;font-weight:800;font-stretch:115%;letter-spacing:-.01em;line-height:1}
@@ -68,41 +68,31 @@ a{color:var(--accent)}
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--surface);padding:10px 16px;border-radius:999px;font-size:14px;z-index:80;max-width:calc(100vw - 32px);box-shadow:var(--shadow)}
 .toast[hidden]{display:none}
 .toast.err{background:var(--bad);color:#fff}
-.drow{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.drow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .drow label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:3px}
-.drow input{width:100%;padding:7px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:13.5px}
+.drow input{width:100%;min-width:0;padding:7px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:13.5px}
 .savedbtn{display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:9px 14px;cursor:pointer;font-weight:600;font-size:14px}
 .savedbtn[aria-pressed="true"]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
 .savedbtn .n{background:var(--sticker);color:var(--sticker-ink);border-radius:999px;font-size:12px;padding:1px 7px;font-weight:700}
-.cats{max-width:1320px;margin:0 auto;padding:0 20px 10px;display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin}
-.cat{flex:0 0 auto;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:6px 12px;font-size:13px;cursor:pointer;white-space:nowrap}
-.cat .c{color:var(--muted);margin-left:4px}
-.cat[aria-pressed="true"]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.catlist{display:flex;flex-direction:column;gap:2px}
+.cat{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:none;color:var(--ink);border-radius:8px;padding:6px 8px;font-size:14px;cursor:pointer}
+.cat:hover{background:var(--soft)}
+.cat[hidden]{display:none}
+.cat .c{color:var(--muted);margin-left:8px;font-size:12.5px}
+.cat[aria-pressed="true"]{background:var(--ink);color:var(--surface)}
 .cat[aria-pressed="true"] .c{color:inherit;opacity:.7}
+#catMore{margin-top:6px}
 
 /* layout */
-.page{max-width:1320px;margin:0 auto;padding:22px 20px 60px}
-.rail-h{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:0 0 4px}
+.page{padding:22px 24px 60px}
 h2{font-size:22px;font-weight:800;font-stretch:112%;letter-spacing:-.01em;margin:0}
-.rail-note{color:var(--muted);font-size:14px;margin:0 0 12px;max-width:72ch}
-.rail{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(270px,290px);gap:12px;overflow-x:auto;padding:2px 2px 14px;scroll-snap-type:x proximity;scrollbar-width:thin}
-.mcard{scroll-snap-align:start;background:var(--surface);border-radius:12px;border:1px solid var(--line);padding:10px;display:grid;grid-template-columns:64px minmax(0,1fr);gap:12px;text-align:left;cursor:pointer;align-items:start;color:var(--ink);font:inherit;min-width:0}
-.mcard .mtx{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
-.mcard:hover{border-color:var(--accent)}
-.mcard .mph{width:64px;height:64px;border-radius:8px;background:var(--well);overflow:hidden;display:grid;place-items:center}
-.mcard .mph:empty::before{content:attr(data-l);font-weight:800;font-stretch:115%;font-size:24px;color:#8A94A2}
-.mcard .mph img{width:100%;height:100%;object-fit:contain}
-.mcard .nm{font-weight:600;font-size:14px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.mcard .nums{font-size:13px;color:var(--muted);line-height:1.35}
-.mcard .v{white-space:normal;max-width:100%;margin-top:2px}
-.mcard .nums b{color:var(--ink)}
 .v{display:inline-block;font-size:12px;font-weight:700;padding:3px 8px;border-radius:999px;white-space:nowrap}
 .v.strong{background:var(--goodbg);color:var(--good)}.v.good{background:var(--okbg);color:var(--ok)}
 .v.check{background:var(--warnbg);color:var(--warn)}.v.no{background:var(--badbg);color:var(--bad)}
-.shop{display:grid;grid-template-columns:250px 1fr;gap:28px;margin-top:22px;align-items:start}
+.shop{display:grid;grid-template-columns:250px 1fr;gap:28px;margin-top:0;align-items:start}
 
 /* filters */
-.filters{position:sticky;top:calc(env(safe-area-inset-top,0px) + 124px);max-height:calc(100vh - 140px);overflow:auto;padding-right:4px}
+.filters{position:sticky;top:calc(env(safe-area-inset-top,0px) + 86px);max-height:calc(100vh - 102px);overflow:auto;padding-right:4px}
 .fhead{display:none}
 .fg{border-bottom:1px solid var(--line);padding:14px 0}
 .fg:first-child{padding-top:0}
@@ -111,8 +101,8 @@ h2{font-size:22px;font-weight:800;font-stretch:112%;letter-spacing:-.01em;margin
 .opt input{width:17px;height:17px;accent-color:var(--accent);margin:0}
 .opt .c{margin-left:auto;color:var(--muted);font-size:12.5px}
 .dchip{display:inline-flex;align-items:center;justify-content:center;min-width:46px;height:30px;border-radius:999px;font-weight:800;font-stretch:115%;font-size:13px}
-.prow{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.prow input{width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:14px}
+.prow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.prow input{width:100%;min-width:0;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:14px}
 .presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .presets button{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:4px 10px;font-size:12.5px;cursor:pointer}
 .presets button[aria-pressed="true"]{border-color:var(--ink);background:var(--ink);color:var(--surface)}
@@ -170,7 +160,11 @@ h2{font-size:22px;font-weight:800;font-stretch:112%;letter-spacing:-.01em;margin
 .b.new{background:var(--goodbg);color:var(--good)}
 .b.flag{background:var(--badbg);color:var(--bad)}
 .b.sold{background:var(--ink);color:var(--surface)}
+.b.cond{background:var(--soft);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chk{margin:8px 0 0;font-size:13px;color:var(--muted)}
+.cartbtn{display:flex;align-items:center;justify-content:center;margin-top:8px;width:100%;border-radius:999px;padding:8px 12px;font-weight:700;font-size:14px;line-height:1.2;cursor:pointer;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink)}
+.cartbtn.sent{background:var(--surface);color:var(--ink);border-color:var(--line)}
+.acts .cartbtn{width:auto;margin-top:0;padding:10px 16px}
 .card.sold .ph img,.card.sold .ph .noimg{opacity:.45;filter:grayscale(1)}
 .more{display:block;margin:24px auto 0;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:10px 22px;font-weight:600;cursor:pointer}
 .empty{grid-column:1/-1;background:var(--surface);border:1px dashed var(--line);border-radius:12px;padding:40px 20px;text-align:center;color:var(--muted)}
@@ -236,10 +230,10 @@ details.live[open] summary::after{content:"Hide"}
 .simi .sp img{width:100%;height:100%;object-fit:contain}
 .simi .st{font-size:12.5px;padding:6px 8px 2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .simi .spr{font-size:13px;font-weight:800;padding:0 8px 8px}
-footer{max-width:1320px;margin:0 auto;padding:0 20px 40px;color:var(--muted);font-size:12.5px}
+footer{padding:0 24px 40px;color:var(--muted);font-size:12.5px}
 footer p{max-width:80ch;margin:0 0 8px}
 
-@media (max-width:900px){
+@media (max-width:959px){
   .bar{grid-template-columns:auto 1fr;gap:12px}
   .brand small{display:none}
   .hacts{grid-column:2;justify-self:end;grid-row:1}
@@ -251,16 +245,27 @@ footer p{max-width:80ch;margin:0 0 8px}
   .fhead{display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;background:var(--surface);padding:14px 0 10px;z-index:1}
   .fhead b{font-size:17px}
   .fbtn{display:inline-flex}
-  .grid{grid-template-columns:repeat(2,1fr);gap:10px}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
   .simlist{grid-template-columns:repeat(2,1fr)}
   .pr b{font-size:17px}
+  /* phones and squeezed windows: easy to tap, easy to read, and typing doesn't zoom (feature 005, research R2) */
+  .btn,.upbtn,.savedbtn,.fbtn,.achip,.presets button,.cat,.cartbtn,.toolbar select,.iconbtn,.more{min-height:40px}
+  .heart{width:40px;height:40px}
+  input,select,.search input,.prow input,.drow input,.toolbar select{font-size:16px}
+  .b,.spc,.opt .c,.flink small,.simi .st,.v{font-size:12px}
+  .stk{width:58px;height:58px}.stk small{font-size:12px}
 }
 @media (max-width:480px){
   .bar{padding:10px 12px;gap:8px}
   .hacts{gap:6px}
   .upbtn,.savedbtn{padding:8px 10px}
-  .cats{padding:0 12px 10px}
+  .savedbtn .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
   .page{padding:18px 12px 60px}
+  footer{padding:0 12px 40px}
+  .grid{grid-template-columns:repeat(2,1fr)}
+}
+@media (max-width:400px){
+  .brand b{font-size:15px;max-width:5.6em;line-height:1.05}
 }
 @media (prefers-reduced-motion:reduce){.drawer,.scrim,.filters{transition:none}}
 </style>
@@ -298,7 +303,7 @@ footer p{max-width:80ch;margin:0 0 8px}
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg><span class="lbl">Update data</span></button>
     <button class="savedbtn" id="savedBtn" type="button" aria-pressed="false">
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-      Saved <span class="n" id="savedN">0</span>
+      <span class="lbl">Saved</span> <span class="n" id="savedN">0</span>
     </button>
     <div class="pop" id="pop" hidden>
       <h3>Update the list</h3>
@@ -315,19 +320,15 @@ footer p{max-width:80ch;margin:0 0 8px}
     </div>
     </div>
   </div>
-  <nav class="cats" id="cats" aria-label="Categories"></nav>
 </header>
 
 <main class="page">
-  <section aria-labelledby="mkh">
-    <div class="rail-h"><h2 id="mkh">Checked against the market</h2></div>
-    <p class="rail-note">Big-ticket branded items compared with what they sell for elsewhere online. Open one to see the details and price source.</p>
-    <div class="rail" id="rail"></div>
-  </section>
 
   <div class="shop">
     <aside class="filters" id="filters" aria-label="Filters">
       <div class="fhead"><b>Filters</b><button class="iconbtn" id="fclose" type="button" aria-label="Close filters">✕</button></div>
+      <div class="fg" id="catGroup"><h3>Category</h3><div id="cats" class="catlist" role="group" aria-label="Categories"></div><button class="linkbtn" id="catMore" type="button" hidden></button></div>
+      <div class="fg" id="condGroup" hidden><h3>Condition</h3><div id="condOpts"></div></div>
       <div class="fg"><h3>Discount</h3><div id="discOpts"></div></div>
       <div class="fg"><h3>Price</h3>
         <div class="prow"><label><span class="sr">Minimum price</span><input id="pmin" type="number" min="0" inputmode="numeric" placeholder="Min ₹"></label><label><span class="sr">Maximum price</span><input id="pmax" type="number" min="0" inputmode="numeric" placeholder="Max ₹"></label></div>
@@ -340,6 +341,7 @@ footer p{max-width:80ch;margin:0 0 8px}
       <div class="fg"><h3>Brand</h3><div id="brandOpts"></div></div>
       <div class="fg"><h3>Photo</h3><div id="photoOpts"></div></div>
       <div class="fg"><h3>Show</h3>
+        <label class="opt"><input type="checkbox" id="fSold" checked> Hide sold-out items</label>
         <label class="opt" id="updOpt" hidden><input type="checkbox" id="fUpd"> Added in the last update<span class="c" id="cUpd"></span></label>
         <label class="opt"><input type="checkbox" id="fMk"> Market-checked items<span class="c" id="cMk"></span></label>
         <label class="opt"><input type="checkbox" id="fUnits"> Several units in stock<span class="c" id="cUnits"></span></label>
@@ -480,10 +482,13 @@ function itemsFromCSV(text){
 }
 
 function enrichRaw(x){const lt=x.t.toLowerCase();let e=-1;ENR.forEach((en,k)=>{if(e<0&&lt.includes(en.k))e=k});return {...x,c:catOf(x.t),f:COND.test(x.t),e}}
-const gkey=x=>x.t.toLowerCase().replace(/[^a-z0-9]+/g," ").trim()+"|"+Math.round(x.s);
+// The group key: title, price and condition grade, so listings in different condition never share a group (feature 005).
+const gkey=x=>x.t.toLowerCase().replace(/[^a-z0-9]+/g," ").trim()+"|"+Math.round(x.s)+"|"+(x.g||"");
+// A group's condition level for the Condition filter ("Good" for "Prime > Good Condition"); "" is No grade.
+const lvOf=x=>x&&x.g?(window.BFASync&&BFASync.levelOf?BFASync.levelOf(x.g):x.g):"";
 /* add a delta file to the current list */
 function mergeDelta(base,delta){
-  const list=base.map(x=>({t:x.t,s:x.s,r:x.r,c:x.c,u:x.u,us:[...x.us],img:x.img,pub:x.pub,f:x.f,e:x.e,upd:false}));
+  const list=base.map(x=>({t:x.t,s:x.s,r:x.r,c:x.c,u:x.u,us:[...x.us],img:x.img,pub:x.pub,f:x.f,e:x.e,g:x.g||"",upd:false}));
   const byKey=new Map(list.map(x=>[gkey(x),x])),byUrl=new Map();list.forEach(x=>x.us.forEach(u=>byUrl.set(u,x)));
   let added=0,updated=0,same=0,units=0;
   for(const g of delta){
@@ -511,9 +516,9 @@ const IDB={open(){return new Promise((res,rej)=>{const r=indexedDB.open("bfa-fin
   async set(k,v){const db=await this.open();return new Promise((res,rej)=>{const tx=db.transaction("kv","readwrite");tx.objectStore("kv").put(v,k);tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error)})},
   async del(k){const db=await this.open();return new Promise((res,rej)=>{const tx=db.transaction("kv","readwrite");tx.objectStore("kv").delete(k);tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error)})}};
 const pack=list=>list.map(x=>{const ord=[x.u,...x.us.filter(u=>u!==x.u)],ids=ord.map(u=>x.ids&&x.ids[x.us.indexOf(u)]||0);
-  return [x.t,x.s,x.r,x.c,x.u,x.img,x.n,x.f?1:0,x.pub,x.e,x.us.length>1?x.us.filter(u=>u!==x.u):0,x.upd?1:0,ids.some(Boolean)?ids:0,x.fs||0,x.ck||0]});
-const unpack=rows=>finish(rows.map(([t,s,r,c,u,img,n,f,pub,e,ex,upd,ids,fs,ck])=>{const us=[u,...(ex||[])];
-  return {t,s,r,c,u,us,ids:Array.isArray(ids)&&ids.length===us.length?ids.map(v=>Number(v)||0):us.map(()=>0),img,f:!!f,pub,e,upd:!!upd,fs:Number(fs)||0,ck:Number(ck)||0}}));
+  return [x.t,x.s,x.r,x.c,x.u,x.img,x.n,x.f?1:0,x.pub,x.e,x.us.length>1?x.us.filter(u=>u!==x.u):0,x.upd?1:0,ids.some(Boolean)?ids:0,x.fs||0,x.ck||0,x.g||""]});
+const unpack=rows=>finish(rows.map(([t,s,r,c,u,img,n,f,pub,e,ex,upd,ids,fs,ck,g])=>{const us=[u,...(ex||[])];
+  return {t,s,r,c,u,us,ids:Array.isArray(ids)&&ids.length===us.length?ids.map(v=>Number(v)||0):us.map(()=>0),img,f:!!f,pub,e,upd:!!upd,fs:Number(fs)||0,ck:Number(ck)||0,g:typeof g==="string"?g:""}}));
 const TIERS=[{id:"t60",label:"60%",name:"60% off",test:x=>x.disc>=58},{id:"t50",label:"~50%",name:"About 50% off",test:x=>x.disc>=45&&x.disc<58},{id:"t40",label:"35–40%",name:"35–40% off",test:x=>x.disc<45}];
 const PRESETS=[["Under ₹500",0,500],["₹500–2,000",500,2000],["₹2,000–10,000",2000,10000],["₹10,000+",10000,Infinity]];
 const VL={strong:"Strong deal",good:"Good deal",check:"Check first",no:"Not a deal"},VO={strong:0,good:1,check:2,no:3};
@@ -526,9 +531,25 @@ const PAGE=48;
 let saved=new Set();
 try{const v=localStorage.getItem("bfa-saved");if(v)saved=new Set(JSON.parse(v))}catch(e){}
 const persist=()=>{try{localStorage.setItem("bfa-saved",JSON.stringify([...saved]))}catch(e){}};
+// Add to cart (feature 005, research R11): what was sent to the cart during this visit, by item key. Not stored.
+const cartSent=new Map();
+function cartBtn(x){if(x.sold)return "";
+  if(cartSent.has(keyOf(x)))return `<button class="cartbtn sent" type="button" data-cart="${x.i}">In cart · View cart</button>`;
+  if((x.ids||[]).some(Boolean))return `<button class="cartbtn" type="button" data-cart="${x.i}">Add to cart</button>`;
+  return `<button class="cartbtn" type="button" data-cart="${x.i}" title="Opens the listing; add it to the cart there">Open to add</button>`}
+// A new tab: the shop puts one unit in the cart and shows it (WooCommerce's ?add-to-cart, as the watcher's Buy now uses).
+// The tab opens empty first, so a blocked one shows (window.open gives null), then goes to the shop.
+function addToCart(i){const x=items[i];if(!x||x.sold)return;const k=keyOf(x),id=(x.ids||[]).find(Boolean)||0;
+  const to=cartSent.has(k)?`${SHOP.origin}/cart/`:id?`${SHOP.origin}/cart/?add-to-cart=${id}`:x.u;
+  const w=window.open("","_blank");
+  if(!w){toast("Your browser blocked the new tab. Allow pop-ups for this page and try again.",true);return}
+  try{w.opener=null}catch(e){}
+  w.location.href=to;
+  if(id&&!cartSent.has(k)){cartSent.set(k,id);replaceCard(x);
+    const d=$("dBody").querySelector(".acts .cartbtn");if(d&&$("drawer").classList.contains("on")&&+d.dataset.cart===x.i)d.outerHTML=cartBtn(x)}}
 const keyOf=x=>x.u;
 
-const st={q:"",cat:"",tiers:new Set(),pmin:null,pmax:null,dfrom:"",dto:"",photo:"any",brand:"any",mk:false,units:false,hide:false,savedOnly:false,upd:false,sort:"disc",shown:PAGE};
+const st={q:"",cat:"",tiers:new Set(),pmin:null,pmax:null,dfrom:"",dto:"",photo:"any",brand:"any",mk:false,units:false,hide:false,hideSold:true,conds:new Set(),savedOnly:false,upd:false,sort:"disc",shown:PAGE};
 const PLRX=/private\s*lab(?:el|le|e)/i;
 const isPL=x=>x.pl??(x.pl=PLRX.test(x.t));
 let imgOK=null; // null unknown, true/false after probe
@@ -556,9 +577,14 @@ function stk(x,cls=""){return `<span class="stk ${x.disc>=58?"t60":""} ${cls}" a
 function buildCats(){
   const L=items.filter(x=>!x.sold),counts={};L.forEach(x=>counts[x.c]=(counts[x.c]||0)+1);
   const list=Object.entries(counts).sort((a,b)=>a[0]==="Other"?1:b[0]==="Other"?-1:b[1]-a[1]);
-  $("cats").innerHTML=[["",L.length,"All"],...list.map(([c,n])=>[c,n,c])].map(([c,n,l])=>`<button class="cat" type="button" data-cat="${esc(c)}" aria-pressed="${st.cat===c}">${esc(l)}<span class="c">${n.toLocaleString("en-IN")}</span></button>`).join("");
+  const rows=[["",L.length,"All"],...list.map(([c,n])=>[c,n,c])];
+  $("cats").innerHTML=rows.map(([c,n,l],k)=>`<button class="cat" type="button" data-cat="${esc(c)}" aria-pressed="${st.cat===c}"${!catAll&&k>=CAT_FIRST&&st.cat!==c?" hidden":""}>${esc(l)}<span class="c">${n.toLocaleString("en-IN")}</span></button>`).join("");
+  $("catMore").hidden=rows.length<=CAT_FIRST;$("catMore").textContent=catAll?"Show fewer":`Show all ${rows.length}`;
 }
+// The category list shows its first 8 rows (and the chosen one) until "Show all" (feature 005, research R4).
+const CAT_FIRST=8;let catAll=false;
 $("cats").addEventListener("click",e=>{const b=e.target.closest(".cat");if(!b)return;st.cat=b.dataset.cat;buildCats();render(true)});
+$("catMore").addEventListener("click",()=>{catAll=!catAll;buildCats()});
 
 /* filters */
 const hasPhoto=x=>!!x.img&&!x.imgFail;
@@ -574,7 +600,7 @@ function buildFilters(){const L=items.filter(x=>!x.sold);
   $("discOpts").innerHTML=TIERS.map(T=>`<label class="opt"><input type="checkbox" data-tier="${T.id}" ${st.tiers.has(T.id)?"checked":""}><span class="dchip" style="background:${T.id==="t60"?"var(--sticker)":"var(--soft)"};color:${T.id==="t60"?"var(--sticker-ink)":"var(--ink)"}">${T.label}</span> off<span class="c">${L.filter(T.test).length.toLocaleString("en-IN")}</span></label>`).join("");
   $("presets").innerHTML=PRESETS.map(([l,a,b],i)=>`<button type="button" data-p="${i}" aria-pressed="${st.pmin===a&&st.pmax===b}">${l}</button>`).join("");
   $("cMk").textContent=L.filter(x=>x.e>=0).length;
-  buildPhotoOpts();buildDateOpts();buildBrandOpts();
+  buildPhotoOpts();buildDateOpts();buildBrandOpts();buildCondOpts();
   {const nu=L.filter(x=>x.upd).length;$("updOpt").hidden=!nu;$("cUpd").textContent=nu.toLocaleString("en-IN");$("fUpd").checked=st.upd}
   $("cUnits").textContent=L.filter(x=>x.n>1).length.toLocaleString("en-IN");
 }
@@ -586,11 +612,18 @@ $("presets").addEventListener("click",e=>{const b=e.target.closest("button");if(
 function buildBrandOpts(){const L=items.filter(x=>!x.sold),p=L.filter(isPL).length;
   $("brandOpts").innerHTML=[["any","Any",L.length],["pl","Private Label only",p],["brand","Named brands only",L.length-p]].map(([v,l,n])=>`<label class="opt"><input type="radio" name="brand" value="${v}" ${st.brand===v?"checked":""}> ${l}<span class="c">${n.toLocaleString("en-IN")}</span></label>`).join("")}
 $("brandOpts").addEventListener("change",e=>{if(e.target.name==="brand"){st.brand=e.target.value;render(true)}});
+// The Condition filter: a level per checkbox, "" for No grade; shown only when some item has a grade (feature 005).
+function buildCondOpts(){const L=items.filter(x=>!x.sold),m=new Map();let any=false;
+  for(const x of L){if(x.g)any=true;const lv=lvOf(x);m.set(lv,(m.get(lv)||0)+1)}
+  $("condGroup").hidden=!any;if(!any){$("condOpts").innerHTML="";return}
+  const opts=[...m].filter(([k])=>k).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));if(m.has(""))opts.push(["",m.get("")]);
+  $("condOpts").innerHTML=opts.map(([k,n])=>`<label class="opt"><input type="checkbox" data-cond="${esc(k)}" ${st.conds.has(k)?"checked":""}> ${k?esc(k):"No grade"}<span class="c">${n.toLocaleString("en-IN")}</span></label>`).join("")}
+$("condOpts").addEventListener("change",e=>{const k=e.target.dataset.cond;if(k==null)return;e.target.checked?st.conds.add(k):st.conds.delete(k);render(true)});
 $("photoOpts").addEventListener("change",e=>{if(e.target.name==="photo"){st.photo=e.target.value;render(true)}});
 ["dFrom","dTo"].forEach(id=>$(id).addEventListener("change",()=>{st.dfrom=$("dFrom").value;st.dto=$("dTo").value;if(st.dfrom&&st.dto&&st.dfrom>st.dto){[st.dfrom,st.dto]=[st.dto,st.dfrom]}buildDateOpts();render(true)}));
 $("dPresets").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const f=addDays(MAXD,-(+b.dataset.d-1));
   if(st.dfrom===f&&st.dto===MAXD){st.dfrom=st.dto=""}else{st.dfrom=f;st.dto=MAXD}buildDateOpts();render(true)});
-[["fMk","mk"],["fUnits","units"],["fHide","hide"],["fUpd","upd"]].forEach(([id,k])=>$(id).addEventListener("change",e=>{st[k]=e.target.checked;render(true)}));
+[["fMk","mk"],["fUnits","units"],["fHide","hide"],["fUpd","upd"],["fSold","hideSold"]].forEach(([id,k])=>$(id).addEventListener("change",e=>{st[k]=e.target.checked;render(true)}));
 $("sort").addEventListener("input",e=>{st.sort=e.target.value;render(true)});
 let qt;$("q").addEventListener("input",e=>{clearTimeout(qt);qt=setTimeout(()=>{st.q=e.target.value.trim().toLowerCase();render(true)},150)});
 $("savedBtn").addEventListener("click",()=>{st.savedOnly=!st.savedOnly;render(true)});
@@ -598,13 +631,14 @@ $("fopen").onclick=()=>{$("filters").classList.add("on");$("scrim").classList.ad
 $("fclose").onclick=closeAll;
 $("home").onclick=e=>{e.preventDefault();clearAll()};
 
-function clearAll(){Object.assign(st,{q:"",cat:"",tiers:new Set(),pmin:null,pmax:null,dfrom:"",dto:"",photo:"any",brand:"any",mk:false,units:false,hide:false,savedOnly:false,upd:false});
-  $("q").value="";$("pmin").value="";$("pmax").value="";["fMk","fUnits","fHide"].forEach(i=>$(i).checked=false);buildCats();buildFilters();render(true)}
+function clearAll(){Object.assign(st,{q:"",cat:"",tiers:new Set(),pmin:null,pmax:null,dfrom:"",dto:"",photo:"any",brand:"any",mk:false,units:false,hide:false,hideSold:true,conds:new Set(),savedOnly:false,upd:false});
+  $("q").value="";$("pmin").value="";$("pmax").value="";["fMk","fUnits","fHide"].forEach(i=>$(i).checked=false);$("fSold").checked=true;buildCats();buildFilters();render(true)}
 
-// One group against the current search and filters; sold groups never fit (they leave at the next redraw).
+// One group against the current search and filters. Sold groups fit only while "Hide sold-out items" is off
+// (feature 005); they stay in items for the visit, and are never saved.
 function fits(x,T=[...st.tiers].map(id=>TIERS.find(t=>t.id===id))){
-  return !x.sold&&(!st.q||x.lt.includes(st.q))&&(!st.cat||x.c===st.cat)&&(!T.length||T.some(t=>t.test(x)))
-    &&(st.pmin==null||x.s>=st.pmin)&&(st.pmax==null||x.s<=st.pmax)&&(!st.mk||x.e>=0)&&(!st.dfrom||(x.pub&&x.pub>=st.dfrom))&&(!st.dto||(x.pub&&x.pub<=st.dto))&&(st.photo==="any"||(st.photo==="yes")===hasPhoto(x))&&(st.brand==="any"||(st.brand==="pl")===isPL(x))&&(!st.units||x.n>1)&&(!st.upd||x.upd)&&(!st.hide||!x.f)&&(!st.savedOnly||saved.has(keyOf(x)));
+  return (!x.sold||(!st.hideSold&&!x.merged))&&(!st.q||x.lt.includes(st.q))&&(!st.cat||x.c===st.cat)&&(!T.length||T.some(t=>t.test(x)))
+    &&(st.pmin==null||x.s>=st.pmin)&&(st.pmax==null||x.s<=st.pmax)&&(!st.mk||x.e>=0)&&(!st.dfrom||(x.pub&&x.pub>=st.dfrom))&&(!st.dto||(x.pub&&x.pub<=st.dto))&&(st.photo==="any"||(st.photo==="yes")===hasPhoto(x))&&(st.brand==="any"||(st.brand==="pl")===isPL(x))&&(!st.units||x.n>1)&&(!st.upd||x.upd)&&(!st.hide||!x.f)&&(!st.conds.size||st.conds.has(lvOf(x)))&&(!st.savedOnly||saved.has(keyOf(x)));
 }
 function filtered(){const T=[...st.tiers].map(id=>TIERS.find(t=>t.id===id));return items.filter(x=>fits(x,T))}
 function activeChips(){
@@ -613,14 +647,14 @@ function activeChips(){
   if(st.cat)c.push(["cat",st.cat]);
   st.tiers.forEach(id=>c.push(["tier:"+id,TIERS.find(t=>t.id===id).name]));
   if(st.pmin!=null||st.pmax!=null)c.push(["price",st.pmax==null||st.pmax===Infinity?`From ${inr(st.pmin||0)}`:`${inr(st.pmin||0)} to ${inr(st.pmax)}`]);
-  if(st.mk)c.push(["mk","Market-checked"]);if(st.dfrom||st.dto)c.push(["date",st.dfrom&&st.dto?(st.dfrom===st.dto?`Added ${fmtD(st.dfrom)}`:`Added ${fmtD(st.dfrom)} to ${fmtD(st.dto)}`):st.dfrom?`Added from ${fmtD(st.dfrom)}`:`Added until ${fmtD(st.dto)}`]);if(st.photo!=="any")c.push(["photo",st.photo==="yes"?"With a photo":"Without a photo"]);if(st.brand!=="any")c.push(["brand",st.brand==="pl"?"Private Label only":"Named brands only"]);if(st.units)c.push(["units","Several units"]);if(st.upd)c.push(["upd",liveLbl("filter")]);if(st.hide)c.push(["hide","No condition notes"]);if(st.savedOnly)c.push(["saved","Saved items"]);
+  if(st.mk)c.push(["mk","Market-checked"]);if(st.dfrom||st.dto)c.push(["date",st.dfrom&&st.dto?(st.dfrom===st.dto?`Added ${fmtD(st.dfrom)}`:`Added ${fmtD(st.dfrom)} to ${fmtD(st.dto)}`):st.dfrom?`Added from ${fmtD(st.dfrom)}`:`Added until ${fmtD(st.dto)}`]);if(st.photo!=="any")c.push(["photo",st.photo==="yes"?"With a photo":"Without a photo"]);if(st.brand!=="any")c.push(["brand",st.brand==="pl"?"Private Label only":"Named brands only"]);if(st.units)c.push(["units","Several units"]);if(st.upd)c.push(["upd",liveLbl("filter")]);if(st.hide)c.push(["hide","No condition notes"]);if(!st.hideSold)c.push(["sold","Sold-out items shown"]);if(st.conds.size){const o=[...document.querySelectorAll("#condOpts input[data-cond]")].map(i=>i.dataset.cond).filter(k=>st.conds.has(k));c.push(["cond","Condition: "+(o.length?o:[...st.conds]).map(k=>k||"No grade").join(", ")])}if(st.savedOnly)c.push(["saved","Saved items"]);
   $("active").innerHTML=c.length?c.map(([k,l])=>`<button class="achip" type="button" data-k="${esc(k)}" aria-label="Remove filter: ${esc(l)}">${esc(l)} <span aria-hidden="true">×</span></button>`).join("")+`<button class="clearall" type="button" data-k="all">Clear all</button>`:"";
 }
 $("active").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const k=b.dataset.k;
   if(k==="all")return clearAll();
   if(k==="q"){st.q="";$("q").value=""}else if(k==="cat"){st.cat="";buildCats()}else if(k.startsWith("tier:")){st.tiers.delete(k.slice(5));buildFilters()}
   else if(k==="price"){st.pmin=st.pmax=null;$("pmin").value=$("pmax").value="";buildFilters()}
-  else if(k==="mk"){st.mk=false;$("fMk").checked=false}else if(k==="date"){st.dfrom=st.dto="";buildDateOpts()}else if(k==="photo"){st.photo="any";buildPhotoOpts()}else if(k==="brand"){st.brand="any";buildBrandOpts()}else if(k==="units"){st.units=false;$("fUnits").checked=false}else if(k==="upd"){st.upd=false;$("fUpd").checked=false}else if(k==="hide"){st.hide=false;$("fHide").checked=false}else if(k==="saved")st.savedOnly=false;
+  else if(k==="mk"){st.mk=false;$("fMk").checked=false}else if(k==="date"){st.dfrom=st.dto="";buildDateOpts()}else if(k==="photo"){st.photo="any";buildPhotoOpts()}else if(k==="brand"){st.brand="any";buildBrandOpts()}else if(k==="units"){st.units=false;$("fUnits").checked=false}else if(k==="upd"){st.upd=false;$("fUpd").checked=false}else if(k==="hide"){st.hide=false;$("fHide").checked=false}else if(k==="sold"){st.hideSold=true;$("fSold").checked=true}else if(k==="cond"){st.conds.clear();buildCondOpts()}else if(k==="saved")st.savedOnly=false;
   render(true)});
 
 function cardHTML(x){
@@ -633,18 +667,18 @@ function cardHTML(x){
     ${specRow(x)}
     <div class="pr"><b>${inr(x.s)}</b><s>${inr(x.r)}</s></div>
     <div class="sv">You save ${inr(x.save)}</div>
-    <div class="bd">${x.sold?`<span class="b sold">Sold out</span>`:""}${e?`<span class="v ${e.v}">${VL[e.v]}</span>`:""}${x.upd?`<span class="b upd">${liveLbl("badge")}</span>`:""}${x.isNew?`<span class="b new">New</span>`:""}${x.n>1?`<span class="b">${x.n} units</span>`:""}${x.f?`<span class="b flag">Condition note</span>`:""}</div>
+    <div class="bd">${x.sold?`<span class="b sold">Sold out</span>`:""}${e?`<span class="v ${e.v}">${VL[e.v]}</span>`:""}${lvOf(x)?`<span class="b cond">${esc(lvOf(x))}</span>`:""}${x.upd?`<span class="b upd">${liveLbl("badge")}</span>`:""}${x.isNew?`<span class="b new">New</span>`:""}${x.n>1?`<span class="b">${x.n} units</span>`:""}${x.f?`<span class="b flag">Condition note</span>`:""}</div>
+    ${cartBtn(x)}
   </div></article>`;
 }
 function render(reset){
   if(reset)st.shown=PAGE;
-  if(reset&&items.some(x=>x.sold)){items=items.filter(x=>!x.sold);items.forEach((x,i)=>x.i=i);liveIndex()}
   liveOnRender(reset);
   cur=filtered();
   const g=x=>x.e>=0?x.gap:-999;
   const cmp={disc:(a,b)=>b.disc-a.disc||b.save-a.save,save:(a,b)=>b.save-a.save,mkt:(a,b)=>g(b)-g(a)||b.disc-a.disc,new:(a,b)=>b.pub.localeCompare(a.pub)||b.disc-a.disc,plo:(a,b)=>a.s-b.s,phi:(a,b)=>b.s-a.s}[st.sort];
   cur.sort(cmp);
-  $("count").innerHTML=`<b>${cur.length.toLocaleString("en-IN")}</b> items`;
+  $("count").innerHTML=`<b>${cur.filter(x=>!x.sold).length.toLocaleString("en-IN")}</b> items`;
   $("savedN").textContent=saved.size;$("savedBtn").setAttribute("aria-pressed",st.savedOnly);
   activeChips();
   if(!cur.length){$("grid").innerHTML=`<div class="empty">${st.savedOnly&&!saved.size?"You haven’t saved anything yet. Tap the heart on any item to keep it here.":"No items match these filters. Remove a filter or widen the price range."}<br><button class="btn" type="button" onclick="clearAll()">Clear all filters</button></div>`;$("more").hidden=true;return}
@@ -659,15 +693,10 @@ if("IntersectionObserver" in window){new IntersectionObserver(es=>{if(es[0].isIn
 function toggleSave(i){const x=items[i],k=keyOf(x);saved.has(k)?saved.delete(k):saved.add(k);persist();
   document.querySelectorAll(`[data-save="${i}"]`).forEach(b=>{const on=saved.has(k);b.setAttribute("aria-pressed",on);if(b.classList.contains("heart"))b.setAttribute("aria-label",on?"Remove from saved":"Save item");else b.innerHTML=HEART+(on?" Saved":" Save")});
   $("savedN").textContent=saved.size;if(st.savedOnly)render(false)}
-document.addEventListener("click",e=>{const s=e.target.closest("[data-save]");if(s){toggleSave(+s.dataset.save);return}
+document.addEventListener("click",e=>{const ct=e.target.closest("[data-cart]");if(ct){addToCart(+ct.dataset.cart);return}
+  const s=e.target.closest("[data-save]");if(s){toggleSave(+s.dataset.save);return}
   const o=e.target.closest("[data-open]");if(o){openItem(+o.dataset.open,o);}});
 
-/* market rail */
-function buildRail(){
-  const rows=ENR.map((e,i)=>({e,it:items.filter(x=>x.e===i&&!x.sold).sort((a,b)=>b.n-a.n)[0]})).filter(r=>r.it).sort((a,b)=>VO[a.e.v]-VO[b.e.v]||b.it.gap-a.it.gap);
-  $("rail").closest("section").hidden=!rows.length;$("rail").innerHTML=rows.map(({e,it})=>`<button class="mcard" type="button" data-open="${it.i}"><span class="mph" data-l="${esc(e.name.charAt(0))}">${it.img&&!it.imgFail&&imgOK!==false?`<img src="${esc(it.img)}" alt="" loading="lazy" referrerpolicy="${IMG_REF}" onerror="imgFail(this,${it.i},2)">`:""}</span>
-  <span class="mtx"><span class="nm">${esc(e.name)}</span><span class="nums"><b>${inr(it.s)}</b> here, ${inr(e.m)} online</span><span class="v ${e.v}">${VL[e.v]}${it.gap>=0?`, ${it.gap}% below`:`, ${Math.abs(it.gap)}% above`}</span></span></button>`).join("");
-}
 
 const SP_COLORS=["black","white","red","blue","green","yellow","pink","purple","purpel","orange","orenge","brown","browen","grey","gray","golden","gold","silver","beige","biege","cream","maroon","navy","teal","turquoise","peach","mustard","olive","khaki","rust","wine","magenta","lavender","lilac","mint","coral","ivory","off","sky","multi","multicolor","multicolour","multicoloured","transparent","clear","rose","copper","bronze","charcoal","tan","camel","nude","violet","indigo","aqua","cyan","burgundy","fuchsia","light","dark","royal","baby","lite","neon","sea","bottle","mehendi","mehndi","rani","mauve","chocolate","coffee","offwhite"];
 const SP_MATS=["stainless steel","cotton","silk","crepe","leather","faux leather","pu leather","steel","wooden","wood","glass","plastic","metal","cast iron","wrought iron","aluminium","aluminum","silicone","polyester","linen","rayon","georgette","chiffon","denim","wool","woollen","velvet","satin","brass","copper","ceramic","latex","memory foam","foam","nylon","acrylic","bamboo","jute","marble","fabric","organza","viscose","lycra","fleece","mesh","canvas","suede","rubber","porcelain","terracotta","sterling silver","gold plated","silver plated","oxidised","oxidized"];
@@ -800,12 +829,13 @@ function openItem(i,from){
   $("dBody").innerHTML=`
   <div class="dimg">${x.img&&!x.imgFail&&imgOK!==false?`<img src="${esc(x.img)}" alt="${esc(x.t)}" referrerpolicy="${IMG_REF}" onerror="imgFail(this,${x.i},1)">`:`<div class="noimg" style="position:absolute;inset:0;display:grid;place-items:center;color:#6B7684"><span><b style="display:block;color:#3C4654">${esc(x.c)}</b>${x.img?"The photo is on the listing page":"This listing has no photo"}<br><a href="https://www.google.com/search?tbm=isch&q=${enc(cleanQ(x.t))}" target="_blank" rel="noopener" style="display:inline-block;margin-top:8px;font-weight:700">Find photos online</a></span></div>`}${stk(x)}</div>
   <h2 class="dtitle" id="dTitle">${esc(x.t)}</h2>
-  <div class="dmeta">${x.sold?`<span class="b sold">Sold out</span>`:""}<span class="b">${esc(x.c)}</span><span class="b">Added ${fmtD(x.pub)}</span>${x.upd?`<span class="b upd">${liveLbl("filter")}</span>`:""}${x.isNew?`<span class="b new">New this week</span>`:""}${x.n>1?`<span class="b">${x.n} units listed</span>`:""}${x.f?`<span class="b flag">Title mentions a condition issue</span>`:""}</div>
+  <div class="dmeta">${x.sold?`<span class="b sold">Sold out</span>`:""}<span class="b">${esc(x.c)}</span>${x.g?`<span class="b cond">${esc(x.g)}</span>`:""}<span class="b">Added ${fmtD(x.pub)}</span>${x.upd?`<span class="b upd">${liveLbl("filter")}</span>`:""}${x.isNew?`<span class="b new">New this week</span>`:""}${x.n>1?`<span class="b">${x.n} units listed</span>`:""}${x.f?`<span class="b flag">Title mentions a condition issue</span>`:""}</div>
   ${live.mode!=="off"?`<p class="chk" id="dCheck" role="status">${esc(liveCheckLine(x))}</p>`:""}
   <div class="dprice"><b>${inr(x.s)}</b><s>${inr(x.r)}</s><span class="sv">You save ${inr(x.save)} (${x.disc}%)</span></div>
   ${specTable(x)}
   <div class="acts">
     <a class="btn pri" href="${esc(x.u)}" target="_blank" rel="noopener">Open listing in a new tab</a>
+    ${cartBtn(x)}
     <button class="btn" type="button" data-save="${x.i}" aria-pressed="${sv}">${HEART} ${sv?"Saved":"Save"}</button>
   </div>
   ${e?`<div class="mbox"><h3>Market check <span class="v ${e.v}">${VL[e.v]}</span></h3>
@@ -849,16 +879,16 @@ function probe(){if(ON_SHOP){imgOK=true;return}
   const pick=items.filter(x=>x.img&&!x.sold).sort((a,b)=>(b.pub||"").localeCompare(a.pub||"")).slice(0,3);
   if(!pick.length){imgOK=false;return}
   const was=imgOK;let left=pick.length,done=false;
-  const fin=ok=>{if(done)return;if(!ok&&--left>0)return;done=true;imgOK=ok;if(ok!==was&&was!==null||!ok){render(false);buildRail()}};
+  const fin=ok=>{if(done)return;if(!ok&&--left>0)return;done=true;imgOK=ok;if(ok!==was&&was!==null||!ok){render(false)}};
   for(const x of pick){const im=new Image();let one=false;const end=ok=>{if(!one){one=true;fin(ok)}};
     im.onload=()=>end(im.naturalWidth>0);im.onerror=()=>end(false);setTimeout(()=>end(im.complete&&im.naturalWidth>0),8000);
     im.referrerPolicy=IMG_REF;im.src=x.img}}
 
 /* data source */
 function setItems(list,src,showUpd){items=list;SRC=src;closeAll();
-  Object.assign(st,{q:"",cat:"",tiers:new Set(),pmin:null,pmax:null,dfrom:"",dto:"",photo:"any",brand:"any",mk:false,units:false,hide:false,savedOnly:false,upd:!!showUpd,shown:PAGE});
-  $("q").value="";$("pmin").value="";$("pmax").value="";["fMk","fUnits","fHide"].forEach(i=>$(i).checked=false);
-  setSub();srcInfo();buildCats();buildFilters();buildRail();render(true);liveInfo()}
+  Object.assign(st,{q:"",cat:"",tiers:new Set(),pmin:null,pmax:null,dfrom:"",dto:"",photo:"any",brand:"any",mk:false,units:false,hide:false,hideSold:true,conds:new Set(),savedOnly:false,upd:!!showUpd,shown:PAGE});
+  $("q").value="";$("pmin").value="";$("pmax").value="";["fMk","fUnits","fHide"].forEach(i=>$(i).checked=false);$("fSold").checked=true;
+  setSub();srcInfo();buildCats();buildFilters();render(true);liveInfo()}
 function srcInfo(){
   const n=items.length.toLocaleString("en-IN");
   const base=SRC.kind==="builtin"||SRC.base==="builtin"?`the built-in list from ${fmtD(BUILTIN.asOf)} 2026`:`your full list <b>${esc(SRC.base||SRC.name)}</b>`;
@@ -977,12 +1007,12 @@ function cleanSyncRows(rows){const out=[];
     const t=String(r.t||"").replace(/\s+/g," ").trim().slice(0,300),s=Math.round(Number(r.s)),rg=Math.round(Number(r.r)),u=String(r.u||"");
     if(!t||!(s>0)||!(rg>0)||!/^https:\/\/(www\.)?buyfromauction\.in\//.test(u))continue;
     const img=/^https:\/\/[^\s"'<>]+$/.test(String(r.img||""))?String(r.img):"";const pub=/^\d{4}-\d{2}-\d{2}/.test(String(r.pub||""))?String(r.pub).slice(0,10):"";
-    const id=Number(r.id);out.push({id:Number.isSafeInteger(id)&&id>0?id:0,t,s,r:Math.max(rg,s),u,img,pub})}
+    const id=Number(r.id);out.push({id:Number.isSafeInteger(id)&&id>0?id:0,t,s,r:Math.max(rg,s),u,img,pub,...(typeof r.g==="string"?{g:r.g.replace(/\s+/g," ").trim().slice(0,120)}:{})})}
   return out}
 function groupSyncRows(rows){const groups=new Map(),seen=new Set();
   for(const x of rows){if(seen.has(x.u))continue;seen.add(x.u);const key=gkey(x);const g=groups.get(key);
     if(g){g.us.push(x.u);g.ids.push(x.id||0);if(x.pub&&x.pub>g.pub){g.pub=x.pub;g.u=x.u;if(x.img)g.img=x.img}else if(!g.img&&x.img)g.img=x.img}
-    else groups.set(key,{t:x.t,s:x.s,r:x.r,u:x.u,us:[x.u],ids:[x.id||0],img:x.img,pub:x.pub})}
+    else groups.set(key,{t:x.t,s:x.s,r:x.r,u:x.u,us:[x.u],ids:[x.id||0],img:x.img,pub:x.pub,g:x.g||""})}
   return [...groups.values()].map(enrichRaw)}
 async function applySync(mode,rawRows,syncedAt,warnings){
   const rows=cleanSyncRows(rawRows);const groups=groupSyncRows(rows);const when=fmtDT(syncedAt);
@@ -1117,7 +1147,7 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)watchPing(
      3. the whole shop is re-read when the last complete read is over LIVE.fullEveryMin old.
    Every read goes through the watcher, whose queue keeps them behind its own checks, and only while this
    page is on screen. Changes edit groups where they are (never setItems), so filters, sort and scroll stay
-   put; sold groups show "Sold out" and leave at the next redraw the user starts. A listing leaves only on
+   put; a sold group's card goes at once (or shows "Sold out" with "Hide sold-out items" off, feature 005). A listing leaves only on
    the shop's word. The rules are pure functions in bfa-sync.js (BFASync.live). */
 const LIVE={fullEveryMin:30,staleUpdatingMs:2*3600e3,dwellMs:2000,freshMs:120000,openFreshMs:60000,
   checksPerMin:6,checkBurst:2,idsPerCheck:50,confirmMax:1000,leaseMs:60000,leaseRenewMs:20000,
@@ -1127,7 +1157,7 @@ const live={mode:"off",reason:"",fullAt:0,lastNews:0,reading:null,backoff:{strea
   saveT:0,countT:0,told:false,goneSince:0,open:null};
 const LV={byUrl:new Map(),byId:new Map(),byKey:new Map(),gone:new Map()};
 const LIVE_TAB=Math.random().toString(36).slice(2);
-const liveFilesOK=()=>!!(window.BFASync&&BFASync.live&&Number(BFASync.version)>=1.2);
+const liveFilesOK=()=>!!(window.BFASync&&BFASync.live&&Number(BFASync.version)>=1.3);
 const liveOn=()=>liveFilesOK()&&watchOn();
 // bfa-sync.js loads after this script (defer), and from a slow host after the list is shown: until the
 // page has finished loading, a missing BFASync means "not here yet", not "out of step".
@@ -1155,7 +1185,7 @@ function liveIndex(){LV.byUrl.clear();LV.byId.clear();LV.byKey.clear();
   items.forEach(x=>{idsOf(x);if(!x.sold)LV.byKey.set(gkey(x),x);x.us.forEach((u,k)=>{LV.byUrl.set(u,x);if(x.ids[k])LV.byId.set(x.ids[k],u)})})}
 function liveUnits(){const m=new Map(),now=Date.now();
   for(const [u,g] of LV.gone){if(now-g.ck>864e5)LV.gone.delete(u);else m.set(u,g)}
-  items.forEach(x=>{if(x.sold)return;idsOf(x);x.us.forEach((u,k)=>m.set(u,{id:x.ids[k]||0,u,t:x.t,s:x.s,r:x.r,img:x.img,pub:x.pub,ck:x.ck||0,inStock:true}))});
+  items.forEach(x=>{if(x.sold)return;idsOf(x);x.us.forEach((u,k)=>m.set(u,{id:x.ids[k]||0,u,t:x.t,s:x.s,r:x.r,img:x.img,pub:x.pub,ck:x.ck||0,g:x.g||"",inStock:true}))});
   return m}
 function liveDerive(x){x.n=x.us.length;if(x.us.length&&!x.us.includes(x.u))x.u=x.us[0];
   x.disc=Math.round(100*(1-x.s/x.r));x.save=x.r-x.s;x.lt=x.t.toLowerCase();
@@ -1164,6 +1194,8 @@ function liveDerive(x){x.n=x.us.length;if(x.us.length&&!x.us.includes(x.u))x.u=x
 function liveRange(){const ds=items.map(x=>x.pub).filter(Boolean).sort();MIND=ds[0]||"";MAXD=ds[ds.length-1]||"";
   NEWCUT=MAXD?addDays(MAXD,-6):"";items.forEach(x=>x.isNew=!!x.pub&&!!NEWCUT&&x.pub>=NEWCUT)}
 function replaceCard(x){const el=$("grid").querySelector(`article.card[data-i="${x.i}"]`);if(el)el.outerHTML=cardHTML(x)}
+// A group that sold (or was emptied by regrouping) while "Hide sold-out items" is on: its card goes at once (feature 005).
+function dropCard(g){const el=$("grid").querySelector(`article.card[data-i="${g.i}"]`);if(el)el.remove();const k=cur.indexOf(g);if(k>=0){cur.splice(k,1);if(k<st.shown)st.shown--}liveCount()}
 // New listings, or listings back in stock: join the group with the same title and price, or start a group at the end.
 function liveAdd(rows,at){const out=[];
   for(const r of rows){const u=String(r.u||"");if(!/^https:\/\/(www\.)?buyfromauction\.in\//.test(u)||LV.byUrl.has(u))continue;
@@ -1171,9 +1203,10 @@ function liveAdd(rows,at){const out=[];
     const t=String(r.t||"").replace(/\s+/g," ").trim().slice(0,300),s=Math.round(Number(r.s)),rr=Math.max(Math.round(Number(r.r))||s,s),id=Number(r.id)||0;
     if(!t||!(s>0))continue;
     const when=Number(r.at)||at||Date.now(),fs=r.fs!=null?r.fs:Date.now(),pub=/^\d{4}-\d{2}-\d{2}/.test(String(r.pub||""))?String(r.pub).slice(0,10):"";
-    const k=gkey({t,s});let g=LV.byKey.get(k);const had=!!g;
+    const gr=typeof r.g==="string"?r.g.replace(/\s+/g," ").trim().slice(0,120):"";   // the grade; "" when none or not known yet
+    const k=gkey({t,s,g:gr});let g=LV.byKey.get(k);const had=!!g;
     if(g){idsOf(g);g.us.push(u);g.ids.push(id);g.sold=false;g.fs=Math.max(g.fs||0,fs);g.ck=Math.max(g.ck||0,when);if(pub&&(!g.pub||pub>g.pub))g.pub=pub;if(!g.img&&img)g.img=img}
-    else{g=enrichRaw({t,s,r:rr,u,us:[u],ids:[id],img,pub});
+    else{g=enrichRaw({t,s,r:rr,u,us:[u],ids:[id],img,pub,g:gr});
       Object.assign(g,{i:items.length,fs,ck:when,upd:false,imgFail:false});items.push(g);LV.byKey.set(k,g)}
     liveSetUpd(g);liveDerive(g);if(had)replaceCard(g);LV.byUrl.set(u,g);if(id)LV.byId.set(id,u);LV.gone.delete(u);if(!out.includes(g))out.push(g)}
   return out}
@@ -1181,13 +1214,25 @@ function livePrice(u,s,r,at){const g=LV.byUrl.get(u);if(!g)return;idsOf(g);r=Mat
   g.chk={at,was:g.s,now:s};
   if(g.us.length===1){g.s=s;g.r=r;g.ck=Math.max(g.ck||0,at);liveDerive(g);replaceCard(g);return}
   const k=g.us.indexOf(u),id=g.ids[k]||0;g.us.splice(k,1);g.ids.splice(k,1);LV.byUrl.delete(u);liveDerive(g);replaceCard(g);
-  const add=liveAdd([{id,t:g.t,s,r,u,img:g.img,pub:g.pub,fs:g.fs,at}],at);if(add[0])add[0].chk={at,was:g.s,now:s}}
+  const add=liveAdd([{id,t:g.t,s,r,u,img:g.img,pub:g.pub,fs:g.fs,g:g.g||"",at}],at);if(add[0])add[0].chk={at,was:g.s,now:s}}
 function liveSold(list,at){const touched=new Set();
   for(const l of list){const u=typeof l==="string"?l:l.u,when=typeof l==="string"?at:(Number(l.at)||at);const g=LV.byUrl.get(u);if(!g)continue;
     idsOf(g);const k=g.us.indexOf(u),id=g.ids[k]||0;g.us.splice(k,1);g.ids.splice(k,1);LV.byUrl.delete(u);if(id)LV.byId.delete(id);
     LV.gone.set(u,{id,u,ck:when,inStock:false});g.ck=Math.max(g.ck||0,when);if(!g.us.length)g.sold=true;touched.add(g)}
-  for(const g of touched){liveDerive(g);replaceCard(g)}
+  for(const g of touched){liveDerive(g);if(g.sold&&st.hideSold)dropCard(g);else replaceCard(g)}
   return [...touched]}
+// Grades that arrived (feature 005, data-model §5). Listings in different condition never share a group: a one-listing
+// group takes its grade in place; otherwise the listing moves to the group with its grade, or starts one at the end.
+// A group left empty goes as if sold ("merged"), and is never shown as Sold out. Never counts as an arrival.
+function liveGrade(list,at){if(!list||!list.length)return 0;liveIndex();let n=0;
+  const unkey=G=>{const o=gkey(G);if(LV.byKey.get(o)===G)LV.byKey.delete(o)};   // the key map follows as we go; rebuilt once at the end
+  for(const {u,g:gr} of list){const G=LV.byUrl.get(u);if(!G||G.sold||(G.g||"")===gr)continue;
+    idsOf(G);const k=gkey({t:G.t,s:G.s,g:gr}),other=LV.byKey.get(k);n++;
+    if(G.us.length===1&&(!other||other===G||other.sold)){unkey(G);G.g=gr;LV.byKey.set(k,G);liveDerive(G);replaceCard(G);continue}
+    const j=G.us.indexOf(u),id=G.ids[j]||0;G.us.splice(j,1);G.ids.splice(j,1);LV.byUrl.delete(u);if(id)LV.byId.delete(id);
+    liveAdd([{id,t:G.t,s:G.s,r:G.r,u,img:G.img,pub:G.pub,fs:G.fs||0,g:gr,at:G.ck||at}],at);
+    if(!G.us.length){unkey(G);G.sold=true;G.merged=true;dropCard(G)}else{liveDerive(G);replaceCard(G)}}
+  if(n)liveIndex();return n}
 function liveChecked(list,at){for(const e of list){const g=LV.byUrl.get(e.u);if(g)g.ck=Math.max(g.ck||0,Number(e.at)||at)}}
 // After any batch of changes: indexes, arrivals, counts, saving, and the open detail panel.
 function liveAfter(added){liveIndex();if(added&&added.length)liveArrive(added);liveCounts();liveSave();liveDrawer()}
@@ -1237,8 +1282,9 @@ async function liveFullRead(byUser){
       signal:live.readCtl.signal,concurrency:1,retries:0,timeoutMs:600000,knownDates,
       onProgress:p=>{if(live.reading){live.reading.done=p.done;live.reading.total=p.total}setSub();if(byUser)syncProgress(p)}});
     const rows=cleanSyncRows(res.rows);liveIndex();
-    for(const r of rows){const g=LV.byUrl.get(r.u);if(g&&r.id){idsOf(g)[g.us.indexOf(r.u)]=r.id;LV.byId.set(r.id,r.u)}}
-    const ch=BFASync.live.fromRows(liveUnits(),rows,startedAt);
+    // IDs for listings that had none (the built-in list): their cards change from "Open to add" to "Add to cart" (feature 005).
+    const gotIds=new Set();for(const r of rows){const g=LV.byUrl.get(r.u);if(g&&r.id){const ids=idsOf(g);if(!ids.some(Boolean))gotIds.add(g);ids[g.us.indexOf(r.u)]=r.id;LV.byId.set(r.id,r.u)}}gotIds.forEach(replaceCard);
+    const ch=BFASync.live.fromRows(liveUnits(),rows,startedAt);liveGrade(ch.graded,startedAt);
     const added=liveAdd([...ch.added,...ch.back].map(r=>first?{...r,fs:1}:r),startedAt);
     ch.priced.forEach(p=>livePrice(p.u,p.s,p.r,p.at));liveChecked(ch.seen,startedAt);liveIndex();
     const read=new Set();rows.forEach(r=>{read.add(r.u);if(r.id)read.add(r.id)});
@@ -1246,6 +1292,7 @@ async function liveFullRead(byUser){
     const dropped=liveSold(miss.drop,startedAt).length;liveIndex();
     const conf=await liveConfirm(miss.confirm);
     live.fullAt=Math.max(live.fullAt,startedAt);live.lastNews=Date.now();live.reading=null;
+    SRC={...SRC,graded:1};   // read with grades (bfa-sync.js 1.3): no need to read again at once (feature 005, FR-014)
     liveRange();liveAfter(added);await liveSaveNow(true);if(imgOK===false)probe();
     liveSetMode(liveFresh());
     if(byUser){syncBusyUI(false,"");const n=items.reduce((a,x)=>a+(x.sold?0:x.us.length),0);
@@ -1261,18 +1308,20 @@ async function liveConfirm(ids){let sold=0,priced=0;
     try{const a=await liveById(ids.slice(i,i+LIVE.idsPerCheck));sold+=a.sold;priced+=a.priced}catch(e){break}}
   return {sold,priced}}
 async function liveById(ids){
-  const url=`${SHOP.origin}/wp-json/wc/store/v1/products?include=${ids.join(",")}&per_page=${ids.length}&stock_status=instock&_fields=id,prices,is_in_stock,is_purchasable`;
+  const url=`${SHOP.origin}/wp-json/wc/store/v1/products?include=${ids.join(",")}&per_page=${ids.length}&stock_status=instock&_fields=id,prices,is_in_stock,is_purchasable,attributes`;
   const res=await liveFetch(url);if(!res.ok)throw Object.assign(new Error(`HTTP ${res.status}`),{status:res.status});
   const at=Date.now(),ans=BFASync.live.byIdAnswer(ids,await res.json(),at);
   if(!ans.ok)return {sold:0,priced:0,ok:false};
   liveIndex();const soldLinks=ans.sold.map(id=>LV.byId.get(id)).filter(Boolean);liveSold(soldLinks,at);
+  const gl=[];for(const [id,p] of ans.inStock){if(typeof p.g!=="string")continue;const u=LV.byId.get(id),G=u&&LV.byUrl.get(u);if(G&&(G.g||"")!==p.g)gl.push({u,g:p.g})}
+  liveGrade(gl,at);
   let priced=0;for(const [id,p] of ans.inStock){const u=LV.byId.get(id),g=u&&LV.byUrl.get(u);if(!g)continue;
     if(g.s!==p.s||g.r!==p.r){livePrice(u,p.s,p.r,at);priced++}else{liveChecked([{u,at}],at);g.chk=null}}
   ids.forEach(id=>{const u=LV.byId.get(id),g=u&&LV.byUrl.get(u);if(g)live.failAt.delete(g)});
   live.lastNews=at;liveAfter([]);return {sold:soldLinks.length,priced,ok:true}}
 function liveDue(){
   if(live.mode==="off"||!liveOn()||!onScreen()||live.reading||Date.now()<live.backoff.until)return;
-  if(!live.fullAt||Date.now()-live.fullAt>LIVE.fullEveryMin*60000)liveFullRead(false)}
+  if(!live.fullAt||!SRC.graded||Date.now()-live.fullAt>LIVE.fullEveryMin*60000)liveFullRead(false)}
 
 /* one whole-list read across tabs (research R8) */
 function liveLease(){try{const now=Date.now(),l=JSON.parse(localStorage.getItem("bfa-finder-lease")||"null");
@@ -1289,9 +1338,9 @@ async function liveAdopt(){let v=null;try{v=await IDB.get("dataset")}catch(e){re
   if(!v||!Array.isArray(v.rows)||!v.src||!(Number(v.src.fullAt)>live.fullAt))return;
   const at=Number(v.src.fullAt),rows=[];
   if(live.reading&&live.reading.startedAt<at&&live.readCtl)live.readCtl.abort();   // another tab finished a newer read
-  unpack(v.rows).forEach(x=>{idsOf(x);x.us.forEach((u,k)=>rows.push({id:x.ids[k]||0,t:x.t,s:x.s,r:x.r,u,img:x.img,pub:x.pub}))});
-  liveIndex();for(const r of rows){const g=LV.byUrl.get(r.u);if(g&&r.id&&!idsOf(g)[g.us.indexOf(r.u)])g.ids[g.us.indexOf(r.u)]=r.id}
-  const ch=BFASync.live.fromRows(liveUnits(),rows,at);const added=liveAdd([...ch.added,...ch.back],at);
+  unpack(v.rows).forEach(x=>{idsOf(x);x.us.forEach((u,k)=>rows.push({id:x.ids[k]||0,t:x.t,s:x.s,r:x.r,u,img:x.img,pub:x.pub,...(v.src.graded?{g:x.g||""}:{})}))});
+  liveIndex();const gotIds=new Set();for(const r of rows){const g=LV.byUrl.get(r.u);if(g&&r.id&&!idsOf(g)[g.us.indexOf(r.u)]){if(!g.ids.some(Boolean))gotIds.add(g);g.ids[g.us.indexOf(r.u)]=r.id}}gotIds.forEach(replaceCard);
+  const ch=BFASync.live.fromRows(liveUnits(),rows,at);liveGrade(ch.graded,at);if(v.src.graded)SRC={...SRC,graded:1};const added=liveAdd([...ch.added,...ch.back],at);
   ch.priced.forEach(p=>livePrice(p.u,p.s,p.r,p.at));liveChecked(ch.seen,at);liveIndex();
   const have=new Set(rows.map(r=>r.u)),drop=[];for(const [u,g] of LV.byUrl)if(!have.has(u)&&(g.ck||0)<at)drop.push(u);liveSold(drop,at);
   live.fullAt=Math.max(live.fullAt,at);live.lastNews=Date.now();liveRange();liveAfter(added);
@@ -1313,6 +1362,8 @@ function liveSnapshot(sn){if(!liveFilesOK()||!booted)return;liveIndex();
   // A listing the list doesn't have is new only if the watcher saw it after the last complete read.
   const added=liveAdd([...ch.added.filter(r=>r.at>live.fullAt),...ch.back],0);
   ch.priced.forEach(p=>livePrice(p.u,p.s,p.r,p.at));liveChecked(ch.seen,0);liveIndex();liveSold(sold,0);
+  // Grades from every row, not only the newer ones: the watcher learns a grade without the listing changing (feature 005).
+  liveGrade(BFASync.live.fromRows(liveUnits(),sn.rows,0).graded,0);
   live.snapAt=max;if(rows.length||gone.length)live.lastNews=Date.now();
   if(added.length)liveFetchDates(added);liveAfter(added)}
 async function liveFetchDates(groups){const want=new Set(groups),ids=[...new Set(groups.flatMap(g=>idsOf(g).filter(Boolean)))];
@@ -1335,7 +1386,7 @@ function liveShowPending(){live.pending.clear();render(true);scrollTo(0,0);liveI
 function liveOnRender(reset){if(typeof live==="undefined")return;if(reset)live.pending.clear();liveInfo()}
 function liveCount(){$("count").innerHTML=`<b>${cur.filter(x=>!x.sold).length.toLocaleString("en-IN")}</b> items`}
 function liveCounts(){if(live.countT)return;live.countT=setTimeout(()=>{live.countT=0;
-  buildCats();buildRail();liveCount();
+  buildCats();liveCount();
   if($("filters").contains(document.activeElement)&&/^(INPUT|SELECT)$/.test(document.activeElement.tagName)){liveCounts();return}
   buildFilters()},2000)}
 
@@ -1373,6 +1424,7 @@ function liveOpened(x){live.open=x;if(live.mode!=="off")liveWant(idsOf(x).filter
 function liveDrawer(){const x=live.open,el=$("dCheck");if(!x||!el||!$("drawer").classList.contains("on"))return;
   el.textContent=liveCheckLine(x);
   const pr=$("dBody").querySelector(".dprice");if(pr)pr.innerHTML=`<b>${inr(x.s)}</b><s>${inr(x.r)}</s><span class="sv">You save ${inr(x.save)} (${x.disc}%)</span>`;
+  if(x.sold){const cb=$("dBody").querySelector(".acts .cartbtn");if(cb)cb.remove()}   // sold: no Add to cart (FR-018)
   const dm=$("dBody").querySelector(".dmeta");if(dm&&x.sold&&!dm.querySelector(".b.sold"))dm.insertAdjacentHTML("afterbegin",`<span class="b sold">Sold out</span>`)}
 
 /* "New since your last visit" (research R9, FR-008) */
@@ -1425,7 +1477,7 @@ try{D=await loadData()}catch(e){loadErr=e.message;
   try{const r=await fetch(DATA_URL,{cache:"no-store"});D=await r.json();if(!Array.isArray(D.rows))throw 0}catch(e2){D={rows:[],enr:[]}}
   document.body.insertAdjacentHTML("afterbegin",`<div style="padding:14px;background:#fee;color:#900;font:14px sans-serif">Could not load your data link (${esc(loadErr)}). Showing the default list instead. Check the link is public ("Anyone with the link") and the sheet has title, sale price and MRP columns.</div>`)}
 ENR=D.enr;BUILTIN.asOf=D.asOf||"";
-items=fromBuiltIn();probe();setSub();buildCats();buildFilters();buildRail();render(true);srcInfo();
+items=fromBuiltIn();probe();setSub();buildCats();buildFilters();render(true);srcInfo();
 try{const v=await IDB.get("dataset");if(v&&v.rows&&v.rows.length&&v.bv&&BUILTIN.asOf&&v.bv!==BUILTIN.asOf){await IDB.del("dataset");toast(`The built-in list is now the ${fmtD(BUILTIN.asOf)} export, so earlier uploads were cleared. Add new deltas on top of it.`)}
   else if(v&&v.rows&&v.rows.length){setItems(unpack(v.rows),v.src);toast(`Showing your updated list (${items.length.toLocaleString("en-IN")} items). Use “Update data” to change it.`)}}catch(e){}
 booted=true;liveInfo();liveStart()})();
