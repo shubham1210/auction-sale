@@ -616,7 +616,7 @@ All in `index.html`, one after another (research R14; contract "Clear", "The emp
   5. The retired-wording grep prints nothing.
 
   Read the whole `git diff main -- index.html` once against plan.md's touch table. Undo anything outside it.
-- [ ] T048 Ask the user to do the real-shop hand check, quickstart step 5, in their everyday Chrome. **Nothing automated runs there.** Before they upload, they need the branch's test bookmarklet, which serves both `index.html` and `bfa-sync.js` 1.4.
+- [X] T048 Ask the user to do the real-shop hand check, quickstart step 5, in their everyday Chrome. **Nothing automated runs there.** Before they upload, they need the branch's test bookmarklet, which serves both `index.html` and `bfa-sync.js` 1.4.
   - The test bookmarklet loads the branch from raw.githack.com (jsDelivr as a fallback), as in features 004 and 005. So the branch must be pushed first. **Ask the user before pushing.** If they'd rather not push, the hand check waits until they upload both files (quickstart step 6).
   - Give them the steps of items 1–6 as written.
   - Item 3's page order is the proof that the real shop sorts as R13 relies on.
