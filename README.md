@@ -86,7 +86,7 @@ To update the page later, upload a new `index.html` or `bfa-sync.js` over the ol
 
 Click **Sync** in the header.
 
-While the page is live (Browse store, or this page with a Deal watcher tab open), you don't need Sync; its **Re-read the whole shop now** button starts a full read at once.
+In Browse store, or on this page with a Deal watcher tab open, the panel's **Sync the whole shop** reads every in-stock listing, from the most expensive down. It's the only time the store reads the shop, and the list on screen changes once, when the read ends.
 
 - **Full refresh** reads every in-stock product in the shop filter (₹50 to ₹1,59,300), replaces the list, and drops sold-out items. Do this the first time. It takes a few minutes.
 - **Sync new items** adds products published since your last sync. Run it after about 6 PM IST, Monday to Saturday, when the day’s batch has finished.
@@ -111,20 +111,20 @@ With the deal watcher userscript installed, one script runs both. Click **Browse
 
 - The panel switches to Big view and shows Clearance finder: the same page as on GitHub Pages, with all its filters, market checks and saved items.
 - It runs as part of the shop's page and reads the shop through the watcher, with no bookmark.
-- The list is kept in this browser, so the next time you open **Browse store** it shows at once from where it left off, then catches up. The watcher also keeps its last copy of the page, so the tab still opens if GitHub Pages doesn't answer.
-- The list keeps itself live: you don't need **Sync** or **Update the list**. The header says how live it is: `Live from BuyFromAuction · checked 12 s ago`, `Updating from BuyFromAuction · 40% of the shop read …` the first time, or `Not live: …` with the reason (the shop refusing requests or asking for a security check, no connection, or the watcher tab gone) and the time of the list it's showing.
-  - New listings, price changes and sell-outs that the watcher sees reach the store within seconds. On **Newest first**, scrolled to the top, new listings join at the top; otherwise a bar says "3 new listings fit your filters" and **Show them** brings them in. Nothing moves while you read.
-  - A listing that sells leaves the results at once (**Hide sold-out items**, ticked by default). Untick it to see the listings that sold during this visit, marked **Sold out**.
-  - What you look at is checked with the shop: cards on screen for 2 seconds, and the item you open. The detail panel says when the shop last confirmed it, or that it's sold.
-  - Every 30 minutes, while the store is on screen, it re-reads the whole shop, as Full refresh does. A listing leaves only when the shop says it's sold.
-  - **New since your last visit** (it replaces "Added in the last update") marks what arrived while you were away.
-  - The store reads nothing of its own while it isn't on screen (another panel tab, the panel hidden, or the browser tab in the background), and its requests wait for gaps between the watcher's checks, so it never slows the deals and alerts.
-  - Upload `index.html` and `bfa-sync.js` together. If only one of them is new, the header says `Not live: this page's files are out of step` and the page works as before.
+- The list is kept in this browser, so the next time you open **Browse store** it shows at once, as your last Sync left it. The watcher also keeps its last copy of the page, so the tab still opens if GitHub Pages doesn't answer.
+- The list changes only when you click **Sync**, then **Sync the whole shop**. The header says when the list was last read, for example `Synced with BuyFromAuction 25 Dec, 12:20 am · changes only when you click Sync`, or why a Sync couldn't run (the shop refusing requests or asking for a security check, no connection, or the watcher tab gone).
+  - A Sync reads the whole shop, from the most expensive listing down. Nothing on screen moves while it reads. When it ends, the list updates once, keeping your search, filters, sort and the listing you were looking at. A cancelled, failed or refused Sync changes nothing.
+  - What a Sync doesn't return leaves: the latest Sync is the whole truth. **Hide sold-out items** (ticked by default) keeps those listings out of the results; untick it to see the ones that sold during this visit, marked **Sold out**.
+  - Nothing else reads the shop: not scrolling, not opening an item, not a timer, and not the watcher's own findings, which wait for your next Sync. The detail panel says when the list last read the listing.
+  - **Clear the store**, in the Sync panel, empties the store after you confirm, even after a reload, until your next Sync reads the whole shop again. Your saved items stay.
+  - **New since your last visit** (it replaces "Added in the last update") marks what a Sync brought in since your last visit.
+  - A Sync waits while the store isn't on screen (another panel tab, the panel hidden, or the browser tab in the background), and its requests wait for gaps between the watcher's checks, so it never slows the deals and alerts.
+  - Upload `index.html` and `bfa-sync.js` together. If only one of them is new, the header says `This page's files are out of step` and the page's Sync works as before.
 
 What else the page shows:
 
 - **The whole window**: the page uses the full width, so a large screen shows more items per row. The categories are at the top of the filter column (on a phone, at the top of **Filters**).
-- **Condition**: each item shows the shop's condition level (Superb, Good, …), and the **Condition** filter picks one or more levels, or **No grade**. The detail panel shows the whole grade, for example "Prime > Good Condition". The first time you open the store after this update, it reads the shop at once to fetch the grades.
+- **Condition**: each item shows the shop's condition level (Superb, Good, …), and the **Condition** filter picks one or more levels, or **No grade**. The detail panel shows the whole grade, for example "Prime > Good Condition". The grades come with your next Sync.
 - **Add to cart** on each item opens the shop's cart in a new tab, with one unit added; the button then says **In cart · View cart**. It's the same cart as the shop tab's and **Buy now**'s. Items from the built-in list, which has no shop IDs, say **Open to add** and open the listing instead.
 - **Controls**: on a computer the watcher's status, speed boxes and buttons start folded. The panel's top bar shows the status, in amber when the shop refuses, the home page fails or alerts are off. **Controls** opens and folds them, and the panel remembers your choice.
 

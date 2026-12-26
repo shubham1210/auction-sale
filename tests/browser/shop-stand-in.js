@@ -35,7 +35,7 @@ function createShop({ rows = 'all', hotlink = false, csp = '', grades = false } 
     }
   }
   const byId = new Map(list.map((p) => [p.id, p]));
-  const state = { refuse: null, challenge: false, slow: null, shift: null, missing: new Set(), grades: !!grades, cart: [] };
+  const state = { refuse: null, challenge: false, slow: null, sellPlan: null, missing: new Set(), grades: !!grades, cart: [] };
   const gradeOf = (p) => (p.grade != null ? p.grade : state.grades ? GRADES[p.id % 4] : '');
   const entries = [];
 
@@ -47,7 +47,8 @@ function createShop({ rows = 'all', hotlink = false, csp = '', grades = false } 
     if (p.endsWith('/wc/store/v1/products')) {
       if (q.get('include') && STORE_CHECK_FIELDS.test(q.get('_fields') || '')) return 'store-check';
       if (q.get('include')) return 'watch-byid';
-      if ((q.get('orderby') === 'id' && q.has('min_price')) || (q.get('per_page') === '1' && q.get('_fields') === 'prices')) return 'full-read';
+      // A whole-shop read: by ID (feature 004's read, main's page) or by price (feature 006), and its connecting request.
+      if ((['id', 'price'].includes(q.get('orderby')) && q.has('min_price')) || (q.get('per_page') === '1' && q.get('_fields') === 'prices')) return 'full-read';
       if (q.get('orderby') === 'date' && q.get('order') === 'desc') return 'newest';
     }
     return 'other';
@@ -62,7 +63,9 @@ function createShop({ rows = 'all', hotlink = false, csp = '', grades = false } 
   });
   const json = (status, body, headers = {}) => ({ status, headers: { 'content-type': 'application/json; charset=UTF-8', ...headers }, body: JSON.stringify(body) });
 
-  function products(u) {
+  // The products a products request matches, in its order (orderby=price: price, then ID, as WooCommerce sorts
+  // min_price ASC, product_id ASC; both turned round for order=desc).
+  function matching(u) {
     const q = u.searchParams;
     let out = list.slice();
     const stock = q.get('stock_status') || q.get('stock_status[]');
@@ -74,7 +77,12 @@ function createShop({ rows = 'all', hotlink = false, csp = '', grades = false } 
     if (q.get('before')) { const b = Date.parse(q.get('before')); out = out.filter((p) => Date.parse(p.date + 'Z') < b); }
     if (q.get('after')) { const a = Date.parse(q.get('after')); out = out.filter((p) => Date.parse(p.date + 'Z') > a); }
     const by = q.get('orderby') || 'date', desc = (q.get('order') || 'desc') === 'desc';
-    out.sort((a, b) => (by === 'id' ? a.id - b.id : a.date.localeCompare(b.date) || a.id - b.id) * (desc ? -1 : 1));
+    out.sort((a, b) => (by === 'id' ? a.id - b.id : by === 'price' ? a.s - b.s || a.id - b.id : a.date.localeCompare(b.date) || a.id - b.id) * (desc ? -1 : 1));
+    return out;
+  }
+  function products(u) {
+    const q = u.searchParams;
+    const out = matching(u);
     const per = Math.min(100, Math.max(1, Number(q.get('per_page')) || 10)), page = Math.max(1, Number(q.get('page')) || 1);
     const total = out.length, pages = Math.max(1, Math.ceil(total / per));
     if (page > pages && total) return json(400, { code: 'rest_post_invalid_page_number' });
@@ -88,17 +96,25 @@ function createShop({ rows = 'all', hotlink = false, csp = '', grades = false } 
     entries.push(entry);
     const finish = (res) => { entry.status = res.status; return res; };
 
-    // A read in progress, for shiftDuringRead(page): just before that page is asked for, the first listing (on
-    // page 1, already read) sells. Every later listing moves up one place, so the first listing of this page
-    // slips onto the page already read and this read never returns it (research R4).
-    if (kind === 'full-read' && u.searchParams.get('orderby') === 'id') {
-      const page = Number(u.searchParams.get('page')) || 1;
-      if (state.shift && state.shift.page === page && !state.shift.done) {
-        const per = Number(u.searchParams.get('per_page')) || 100;
-        const inStock = list.filter((p) => p.inStock && p.s * 100 >= Number(u.searchParams.get('min_price') || 0)).sort((a, b) => a.id - b.id);
-        const victim = inStock[0], skipped = inStock[(page - 1) * per];
-        if (victim && skipped) { victim.inStock = false; Object.assign(state.shift, { done: true, sold: victim.id, skipped: skipped.id }); }
+    // A read in progress, for sellDuringRead(): before each page of a whole-shop read is answered, one listing in stock
+    // sells, by turns on a page already read ("passed") and on a page not read yet ("ahead"), in the read's own order
+    // (feature 006, research R13).
+    const sp = state.sellPlan;
+    if (sp && sp.left > 0 && kind === 'full-read' && u.searchParams.get('per_page') === '100' && u.searchParams.has('page')) {
+      const page = Number(u.searchParams.get('page')), order = matching(u);
+      const pageOf = (k) => Math.floor(k / 100) + 1;
+      const passed = order.filter((p, k) => sp.asked.has(pageOf(k)));
+      const ahead = order.filter((p, k) => !sp.asked.has(pageOf(k)) && pageOf(k) !== page);
+      const want = sp.next === 'passed' ? [passed, ahead, 'passed', 'ahead'] : [ahead, passed, 'ahead', 'passed'];
+      const [from, side] = want[0].length ? [want[0], want[2]] : [want[1], want[3]];
+      if (from.length) {
+        const p = from[Math.floor(from.length / 2)];
+        p.inStock = false;
+        sp[side].push(p.id);
+        sp.left--;
+        sp.next = side === 'passed' ? 'ahead' : 'passed';
       }
+      sp.asked.add(page);
     }
     if (state.slow && (!state.slow.kinds || state.slow.kinds.includes(kind))) await new Promise((r) => setTimeout(r, state.slow.ms));
     const rf = state.refuse;
@@ -167,7 +183,11 @@ function createShop({ rows = 'all', hotlink = false, csp = '', grades = false } 
     stopRefusing() { state.refuse = null; },
     challenge(on = true, kinds = null) { state.challenge = !!on; state.challengeKinds = kinds; },
     slow(ms, kinds = null) { state.slow = ms ? { ms, kinds } : null; },
-    shiftDuringRead(page) { state.shift = { page, done: false }; return state.shift; },
+    /** Sell `count` listings during the next whole-shop read, one before each of its pages (see handle()). */
+    sellDuringRead({ count = 30 } = {}) {
+      state.sellPlan = { left: count, asked: new Set(), passed: [], ahead: [], next: 'ahead' };
+      return state.sellPlan;
+    },
     inStockCount({ min = 50, max = 159300 } = {}) { return list.filter((p) => p.inStock && p.s >= min && p.s <= max).length; },
     link(p) { return `${SHOP}/product/${p.slug}/`; },
     log() { return entries.slice(); },

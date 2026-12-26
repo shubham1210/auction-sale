@@ -28,8 +28,8 @@ const item = (id, price, inStock = true, regular = price * 2) => ({
   is_in_stock: inStock, is_purchasable: inStock,
 });
 
-check('BFASync.live exists, version 1.3 (feature 005: grades)', () => {
-  assert.strictEqual(B.version, '1.3');
+check('BFASync.live exists, version 1.4 (feature 006: read by price, last page first)', () => {
+  assert.strictEqual(B.version, '1.4');
   for (const f of ['gradeOf', 'levelOf']) assert.strictEqual(typeof B[f], 'function', `${f} missing`);
   for (const f of ['newer', 'fromRows', 'fromGone', 'byIdAnswer', 'afterFullRead', 'backoffMs', 'visit']) {
     assert.strictEqual(typeof L[f], 'function', `${f} missing`);
@@ -97,7 +97,7 @@ check('byIdAnswer: the regular price is never below the price', () => {
   assert.deepStrictEqual(r.inStock.get(5), { s: 2000, r: 2000 });
 });
 
-check('afterFullRead: missing with an ID → confirm; without → drop; checked since the start → neither', () => {
+check('afterFullRead: missing → drop, with or without an ID; checked since the start → kept; nothing to confirm (feature 006)', () => {
   const u = units(
     unit({ id: 1, u: 'a', ck: 10 }),            // in the read
     unit({ id: 2, u: 'b', ck: 10 }),            // missing, has an ID
@@ -107,13 +107,15 @@ check('afterFullRead: missing with an ID → confirm; without → drop; checked 
     unit({ id: 0, u: 'f', ck: 10 }),            // no ID, but its link is in the read
   );
   const r = L.afterFullRead(u, new Set([1, 'f']), 500);
-  assert.deepStrictEqual(r.confirm, [2]);
-  assert.deepStrictEqual(r.drop, ['c']);
+  assert.deepStrictEqual(r.confirm, []);
+  assert.deepStrictEqual(r.drop.sort(), ['b', 'c']);
 });
 
-check('afterFullRead: at most 1,000 to confirm', () => {
+check('afterFullRead: no cap (feature 006): 1,500 missing give 1,500 to drop', () => {
   const list = Array.from({ length: 1500 }, (_, i) => unit({ id: i + 1, u: `u${i}`, ck: 1 }));
-  assert.strictEqual(L.afterFullRead(units(...list), new Set(), 100).confirm.length, 1000);
+  const r = L.afterFullRead(units(...list), new Set(), 100);
+  assert.strictEqual(r.drop.length, 1500);
+  assert.deepStrictEqual(r.confirm, []);
 });
 
 check('backoffMs: 10 s doubling to 30 min, and never sooner than the watcher allows', () => {
@@ -148,7 +150,7 @@ check('run({ knownDates }): publish dates are asked for only the unknown IDs', a
     if (u.pathname.endsWith('/wp/v2/product')) {
       return json(u.searchParams.get('include').split(',').map((id) => ({ id: Number(id), date_gmt: '2026-12-03T10:00:00' })));
     }
-    if (u.searchParams.get('per_page') === '1') return json([products[0]]);
+    if (u.searchParams.get('per_page') === '1') return json([products[0]], { 'x-wp-total': '3' });
     return json(products, { 'x-wp-total': '3', 'x-wp-totalpages': '1' });
   };
   const res = await B.run({ fetch: fake, knownDates: new Map([[1, '2026-12-01'], [2, '2026-12-02']]), retries: 0 });
@@ -171,6 +173,92 @@ check('run() without knownDates asks for every date, as before', async () => {
   const res = await B.run({ fetch: fake, retries: 0 });
   assert.strictEqual(urls.filter((x) => x.includes('/wp/v2/product')).length, 1);
   assert.strictEqual(res.rows[0].pub, '2026-12-04T00:00:00Z');
+});
+
+// ---------------- feature 006: the read by price, last page first (specs/006-sync-only-on-click, research R13) ----------------
+// A fake shop of `n` in-stock products that sorts and pages as WooCommerce does for orderby=price (price, then ID).
+// beforePage(page, sorted): called before each 100-product page is answered (to sell during the read).
+// header: false leaves out x-wp-total. It counts the products requests in flight at once.
+function fakeShop(n, { header = true, beforePage = null } = {}) {
+  const list = Array.from({ length: n }, (_, i) => ({ id: i + 1, price: 100 + ((i * 7919) % 9000), inStock: true }));
+  const urls = [];
+  let inFlight = 0, most = 0;
+  const sorted = (order) => list.filter((p) => p.inStock).sort((a, b) => (a.price - b.price || a.id - b.id) * (order === 'desc' ? -1 : 1));
+  const prod = (p) => ({ id: p.id, name: `Item ${p.id}`, permalink: `https://buyfromauction.in/product/item-${p.id}/`,
+    prices: { price: String(p.price * 100), regular_price: String(p.price * 200), sale_price: String(p.price * 100), currency_minor_unit: 2 }, images: [] });
+  const json = (data, headers = {}) => new Response(JSON.stringify(data), { status: 200, headers: { 'content-type': 'application/json', ...headers } });
+  const fetch = async (url) => {
+    const u = new URL(url), q = u.searchParams;
+    urls.push(url);
+    if (u.pathname.endsWith('/wp/v2/product')) return json(q.get('include').split(',').map((id) => ({ id: Number(id), date_gmt: '2026-12-03T10:00:00' })));
+    inFlight++; most = Math.max(most, inFlight);
+    try {
+      await new Promise((r) => setTimeout(r, 2));
+      const per = Number(q.get('per_page')) || 10, page = Number(q.get('page')) || 1;
+      if (per === 100 && beforePage) beforePage(page, sorted(q.get('order')));
+      const all = sorted(q.get('order'));
+      const headers = header ? { 'x-wp-total': String(all.length), 'x-wp-totalpages': String(Math.max(1, Math.ceil(all.length / per))) } : {};
+      if (all.length && (page - 1) * per >= all.length) return new Response('{"code":"rest_post_invalid_page_number"}', { status: 400 });
+      return json(all.slice((page - 1) * per, page * per).map(prod), headers);
+    } finally { inFlight--; }
+  };
+  return { list, urls, fetch, most: () => most, pages: () => urls.filter((x) => x.includes('/wc/store/v1/products') && new URL(x).searchParams.get('per_page') === '100') };
+}
+
+check('(a) run() reads by price, last page first, one page at a time', async () => {
+  const shop = fakeShop(250);
+  const res = await B.run({ fetch: shop.fetch, retries: 0 });
+  const pages = shop.pages().map((x) => new URL(x).searchParams);
+  assert.deepStrictEqual(pages.map((q) => q.get('page')), ['3', '2', '1']);
+  for (const q of pages) assert.deepStrictEqual([q.get('orderby'), q.get('order')], ['price', 'asc']);
+  assert.strictEqual(shop.most(), 1, 'never two products requests in flight at once');
+  const count = shop.urls.findIndex((x) => new URL(x).searchParams.get('_fields') === 'id');
+  assert.ok(count >= 0 && count < shop.urls.indexOf(shop.pages()[0]), 'one counting request before the first page');
+  assert.strictEqual(res.rows.length, 250);
+});
+
+check('(b) run(): a sale between pages loses no listing still in stock, and reads none twice', async () => {
+  const shop = fakeShop(450, {
+    beforePage: (page, sorted) => { const p = sorted[(page - 1) * 100 - 50]; if (page > 1 && p) p.inStock = false; },   // ahead of the read
+  });
+  const res = await B.run({ fetch: shop.fetch, retries: 0 });
+  const ids = res.rows.map((r) => r.id);
+  assert.strictEqual(new Set(ids).size, ids.length, 'no ID twice');
+  const got = new Set(ids);
+  const missing = shop.list.filter((p) => p.inStock && !got.has(p.id)).map((p) => p.id);
+  assert.deepStrictEqual(missing, [], 'every listing still in stock is read');
+  assert.ok(shop.list.some((p) => !p.inStock), 'some sold during the read');
+});
+
+check('(c) run() asks only about listings in stock', async () => {
+  const shop = fakeShop(120);
+  await B.run({ fetch: shop.fetch, retries: 0 });
+  const store = shop.urls.filter((x) => x.includes('/wc/store/v1/products'));
+  assert.ok(store.length >= 3);
+  for (const x of store) assert.strictEqual(new URL(x).searchParams.get('stock_status'), 'instock', x);
+});
+
+check('(d) run() progress gives the price reached, which never rises', async () => {
+  const shop = fakeShop(350), seen = [];
+  await B.run({ fetch: shop.fetch, retries: 0, onProgress: (p) => { if (typeof p.price === 'number') seen.push(p.price); } });
+  assert.strictEqual(seen.length, 4, 'one price per page');
+  for (let i = 1; i < seen.length; i++) assert.ok(seen[i] <= seen[i - 1], `${seen[i]} after ${seen[i - 1]}`);
+});
+
+check('(e) run() without x-wp-total reads forwards, most expensive first, until a short page', async () => {
+  const shop = fakeShop(250, { header: false });
+  const res = await B.run({ fetch: shop.fetch, retries: 0 });
+  const pages = shop.pages().map((x) => new URL(x).searchParams);
+  assert.deepStrictEqual(pages.map((q) => q.get('page')), ['1', '2', '3']);
+  for (const q of pages) assert.deepStrictEqual([q.get('orderby'), q.get('order')], ['price', 'desc']);
+  assert.strictEqual(res.rows.length, 250);
+});
+
+check('(f) run() with a count of 0 returns no rows and asks for no page', async () => {
+  const shop = fakeShop(0);
+  const res = await B.run({ fetch: shop.fetch, retries: 0 });
+  assert.strictEqual(res.rows.length, 0);
+  assert.deepStrictEqual(shop.pages(), []);
 });
 
 // ---------------- feature 005: condition grades (specs/005-store-layout-cart/contracts/bfa-sync.md) ----------------

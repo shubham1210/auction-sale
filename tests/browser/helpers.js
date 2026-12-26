@@ -67,12 +67,12 @@ function storeFrame(page) {
   return page.frames().find((f) => f !== page.mainFrame() && (f.url() === 'about:srcdoc' || f.url().startsWith(FINDER))) || null;
 }
 
-/** Click Browse store and wait for the page to show cards. Returns the frame. */
-async function openStore(page, { timeout = 30000 } = {}) {
+/** Click Browse store and wait for the page to show cards (or, with `empty`, the empty store too). Returns the frame. */
+async function openStore(page, { timeout = 30000, empty = false } = {}) {
   await page.locator('#bfa-w [data-tab="store"]').click();
   await expect.poll(() => !!storeFrame(page), { timeout }).toBe(true);
   const frame = storeFrame(page);
-  await frame.waitForSelector('#grid .card', { timeout });
+  await frame.waitForSelector(empty ? '#grid .card, #grid .empty' : '#grid .card', { timeout });
   return frame;
 }
 
@@ -80,8 +80,7 @@ const header = (frame) => frame.locator('#sub').textContent();
 async function waitHeader(frame, start, timeout = 120000) {
   await expect.poll(async () => (await header(frame)) || '', { timeout, intervals: [250, 500, 1000] }).toMatch(new RegExp(`^${start.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
 }
-const waitLive = (frame, timeout) => waitHeader(frame, 'Live from BuyFromAuction', timeout);
-const liveState = (frame) => frame.evaluate(() => ({ mode: live.mode, reason: live.reason, fullAt: live.fullAt, reading: !!live.reading, pending: live.pending.size }));
+const liveState = (frame) => frame.evaluate(() => ({ mode: live.mode, reason: live.reason, fullAt: live.fullAt, reading: !!live.reading }));
 const storeLinks = (frame) => frame.evaluate(() => items.filter((x) => !x.sold).flatMap((x) => x.us));
 const storeUnits = (frame) => frame.evaluate(() => items.reduce((a, x) => a + (x.sold ? 0 : x.us.length), 0));
 async function cardTops(frame, n = 12) {
@@ -128,6 +127,77 @@ async function watcherIdle(page, timeout = 90000) {
 }
 /** Requests of the given kinds in the stand-in's log, optionally since a time. */
 const kinds = (shop, ks, since = 0) => shop.log().filter((e) => ks.includes(e.kind) && e.at >= since);
+
+// ---------------- feature 006 (specs/006-sync-only-on-click/contracts/browser-tests.md) ----------------
+
+/** The store's own requests, told apart from the watcher's (home, newest, watch-byid). */
+const STORE_KINDS = ['full-read', 'dates', 'store-check'];
+const storeCalls = (shop, since = 0) => kinds(shop, STORE_KINDS, since);
+/** Whole-shop reads started: each begins with the connecting request. */
+const reads = (shop, since = 0) => shop.log().filter((e) => e.kind === 'full-read' && /per_page=1&_fields=prices/.test(e.url) && e.at >= since).length;
+/** The page numbers of a whole-shop read's 100-listing requests, in the order sent. */
+const pageOrder = (shop, since = 0) => shop.log()
+  .filter((e) => e.kind === 'full-read' && /[?&]per_page=100(&|$)/.test(e.url) && e.at >= since)
+  .map((e) => Number(new URL(e.url, 'https://buyfromauction.in').searchParams.get('page')));
+/** Click Sync the whole shop and wait for that read to end. It doesn't read the header, so it works on main's page too. */
+async function syncNow(frame, { timeout = 300000 } = {}) {
+  await expect.poll(() => frame.evaluate(() => liveLv()), { timeout: 60000 }).toBe(true);
+  const before = await frame.evaluate(() => live.fullAt);
+  if (!(await frame.locator('#syncPop').isVisible())) await frame.locator('#syncBtn').click();
+  await frame.locator('#syncFull').click({ timeout });
+  await expect.poll(() => frame.evaluate((b) => !live.reading && live.fullAt > b, before), { timeout, intervals: [250, 500, 1000] }).toBe(true);
+  if (await frame.locator('#syncPop').isVisible()) await frame.locator('#syncBtn').click();
+}
+/** Clear the store from the Sync panel; with `keep`, answer Keep instead. */
+async function clearStore(frame, { keep = false } = {}) {
+  if (!(await frame.locator('#syncPop').isVisible())) await frame.locator('#syncBtn').click();
+  await frame.locator('#clearBtn').click();
+  await frame.locator(keep ? '#clearNo' : '#clearYes').click();
+  if (await frame.locator('#syncPop').isVisible()) await frame.locator('#syncBtn').click();
+}
+const waitSynced = (frame, timeout) => waitHeader(frame, 'Synced with BuyFromAuction', timeout);
+/** What the user can see: the cards in #grid, and the text of the count, categories, filters and chips.
+ *  The Photo counts are left out: a picture that fails to load may change them (spec FR-002's photo exception). */
+const screen = (frame) => frame.evaluate(() => {
+  const txt = (id) => { const el = document.getElementById(id); return el ? el.textContent : ''; };
+  const f = document.getElementById('filters');
+  let filters = '';
+  if (f) { const c = f.cloneNode(true); const p = c.querySelector('#photoOpts'); if (p) p.remove(); filters = c.textContent; }
+  return {
+    cards: [...document.querySelectorAll('#grid article.card')].map((el) => ({
+      i: el.dataset.i, title: (el.querySelector('h3') || {}).textContent || '', price: (el.querySelector('.pr') || {}).textContent || '',
+      labels: (el.querySelector('.bd') || {}).textContent || '', sold: el.classList.contains('sold'),
+    })),
+    count: txt('count'), cats: txt('cats'), filters, active: txt('active'),
+  };
+});
+/** Count the screen's changes from now on: callbacks of one observer on the results, count, categories, filters and
+ *  chips (not the header, the Sync panel or the messages). A picture swapped for "No photo", and the Photo counts,
+ *  don't count (spec FR-002). stop() returns { callbacks, records }. */
+async function watchScreen(frame) {
+  await frame.evaluate(() => {
+    const W = window.__bfaWatch = { callbacks: 0, records: 0, obs: null };
+    const skip = (m) => {
+      const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+      if (t && t.closest && t.closest('#photoOpts')) return true;
+      if (m.type === 'childList' && m.removedNodes.length && [...m.removedNodes].every((n) => n.nodeName === 'IMG')
+        && [...m.addedNodes].every((n) => n.nodeType === 1 && n.classList.contains('noimg'))) return true;
+      return false;
+    };
+    W.obs = new MutationObserver((ms) => { const n = ms.filter((m) => !skip(m)).length; if (n) { W.callbacks++; W.records += n; } });
+    for (const id of ['grid', 'cats', 'filters', 'count', 'active']) {
+      const el = document.getElementById(id);
+      if (el) W.obs.observe(el, { childList: true, subtree: true, characterData: true, attributes: true });
+    }
+  });
+  return {
+    stop: () => frame.evaluate(() => {
+      const W = window.__bfaWatch;
+      W.obs.disconnect();
+      return { callbacks: W.callbacks, records: W.records };
+    }),
+  };
+}
 
 // ---------------- feature 005 (specs/005-store-layout-cart/contracts/browser-tests.md) ----------------
 
@@ -194,7 +264,8 @@ const layout = (frame) => frame.evaluate(() => {
 });
 
 module.exports = {
-  ROOT, FINDER, setup, routeFinder, startWatcher, storeFrame, openStore, header, waitHeader, waitLive, liveState,
+  ROOT, FINDER, setup, routeFinder, startWatcher, storeFrame, openStore, header, waitHeader, liveState,
   storeLinks, storeUnits, cardTops, cardFor, hideStoreBy, showStoreAgain, kinds, fromMain, watcherIdle,
   openControls, standalone, layout,
+  STORE_KINDS, storeCalls, reads, pageOrder, syncNow, clearStore, waitSynced, screen, watchScreen,
 };

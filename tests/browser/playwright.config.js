@@ -13,7 +13,7 @@ module.exports = defineConfig({
   projects: [
     {
       name: 'stand-in',
-      testMatch: /live-store\.spec\.js/,
+      testMatch: /(live-store|sync-only)\.spec\.js/,
       fullyParallel: false,
       workers: 2,
       retries: 0,
