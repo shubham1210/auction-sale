@@ -123,7 +123,10 @@
   }
 
   /**
-   * Reads in-stock products in the price range.
+   * Reads in-stock products in the price range, from the most expensive down: sorted by price, cheapest first, and
+   * read from the last page back to the first, one page at a time. A listing that sells while the read runs then only
+   * moves a listing already read onto the next page (read twice, kept once): none still in stock is skipped
+   * (specs/006-sync-only-on-click, research R13).
    * since (optional ISO date): only products published after that moment.
    * fetch (optional): used instead of the browser's fetch for every request.
    * Returns { rows, total, syncedAt, warnings }.
@@ -141,7 +144,7 @@
     const warnings = [];
 
     progress({ phase: "Connecting to the shop", done: 0, total: 1 });
-    const cur = await getJSON(url(STORE, { per_page: 1, _fields: "prices" }), o);
+    const cur = await getJSON(url(STORE, { per_page: 1, _fields: "prices", stock_status: "instock" }), o);
     const minor = Number(cur.data && cur.data[0] && cur.data[0].prices && cur.data[0].prices.currency_minor_unit);
     const mu = Number.isInteger(minor) && minor >= 0 && minor <= 8 ? minor : 2;
     const toMinor = (v) => String(Math.round(Number(v) * 10 ** mu));
@@ -152,7 +155,7 @@
       min_price: toMinor(o.minPrice),
       max_price: toMinor(o.maxPrice),
       per_page: o.perPage,
-      orderby: "id",
+      orderby: "price",
       order: "asc",
       before: syncedAt,
       date_column: "date",
@@ -160,43 +163,52 @@
     };
     if (o.since) params.after = new Date(o.since).toISOString();
 
-    const label = o.since ? "Reading new products" : "Reading every in-stock product";
-    const first = await getJSON(url(STORE, Object.assign({}, params, { page: 1 })), o);
-    if (!Array.isArray(first.data)) throw new Error("The shop sent an unexpected product list");
-    const totalHeader = Number(first.headers.get("x-wp-total"));
-    const pagesHeader = Number(first.headers.get("x-wp-totalpages"));
-    let pages = [first.data];
-    if (Number.isFinite(pagesHeader) && pagesHeader > 0) {
-      progress({ phase: label, done: 1, total: pagesHeader });
-      let done = 1;
-      const rest = Array.from({ length: Math.max(0, pagesHeader - 1) }, (_, i) => i + 2);
-      const more = await pool(rest, o.concurrency, async (page) => {
-        let r;
-        try { r = await getJSON(url(STORE, Object.assign({}, params, { page })), o); }
-        catch (e) { if (e.status === 400) return []; throw e; }
+    const label = o.since ? "Reading new products" : "Reading from the most expensive";
+    // The lowest price on a page: how far down the read has come (shown as "now at ₹…").
+    const priceOf = (list) => {
+      let m;
+      for (const p of list) {
+        const pr = (p && p.prices) || {};
+        const v = Math.round(fromMinor(pr.sale_price || pr.price));
+        if (Number.isFinite(v) && (m === undefined || v < m)) m = v;
+      }
+      return m;
+    };
+    const getPage = async (extra) => {
+      let r;
+      try { r = await getJSON(url(STORE, Object.assign({}, params, extra)), o); }
+      catch (e) { if (e.status === 400) return []; throw e; }
+      if (!Array.isArray(r.data)) throw new Error("The shop sent an unexpected product list");
+      return r.data;
+    };
+    // How many there are, so the read can start at the last page.
+    const cnt = await getJSON(url(STORE, Object.assign({}, params, { per_page: 1, _fields: "id", page: 1 })), o);
+    const th = cnt.headers.get("x-wp-total");
+    const total = th == null || th === "" ? NaN : Number(th);
+    const pages = [];
+    if (Number.isFinite(total) && total >= 0) {
+      if (total === 0) return { rows: [], total: 0, syncedAt, warnings, mode: o.since ? "new" : "full" };
+      const n = Math.ceil(total / o.perPage);
+      let done = 0;
+      for (let page = n; page >= 1; page--) {
+        const list = await getPage({ page });
+        pages.push(list);
         done++;
-        progress({ phase: label, done, total: pagesHeader });
-        return Array.isArray(r.data) ? r.data : [];
-      });
-      pages = pages.concat(more);
+        progress({ phase: label, done, total: n, price: priceOf(list) });
+      }
     } else {
-      // No paging headers exposed: keep reading until a short page.
-      let page = 1;
-      while (pages[pages.length - 1].length === o.perPage && page < 1000) {
-        page++;
-        progress({ phase: label, done: page, total: page + 1 });
-        let r;
-        try { r = await getJSON(url(STORE, Object.assign({}, params, { page })), o); }
-        catch (e) { if (e.status === 400) break; throw e; }
-        pages.push(Array.isArray(r.data) ? r.data : []);
+      // No count exposed: read forwards from the most expensive until a short page.
+      for (let page = 1; page <= 1000; page++) {
+        const list = await getPage({ order: "desc", page });
+        pages.push(list);
+        progress({ phase: label, done: page, total: list.length === o.perPage ? page + 1 : page, price: priceOf(list) });
+        if (list.length < o.perPage) break;
       }
     }
 
+    // A listing read twice (it moved onto the next page when a cheaper one sold) is kept once.
     const byId = new Map();
     pages.flat().forEach((p) => { const id = Number(p && p.id); if (Number.isSafeInteger(id) && id > 0) byId.set(id, p); });
-    if (Number.isFinite(totalHeader) && totalHeader > 0 && byId.size < totalHeader) {
-      warnings.push(`${totalHeader - byId.size} product(s) changed while syncing and may be missing; a later sync will pick them up.`);
-    }
 
     // knownDates (optional Map id -> date): the caller already has these publish dates, so only the
     // others are asked for. The live Browse store passes the dates of the listings it already has.
@@ -313,17 +325,18 @@
       return { ok: true, inStock, sold, at };
     },
 
-    // After a complete whole-list read: what wasn't in it. `read` is a Set of the read's IDs and links.
-    // With an ID: confirm by ID first (a listing can be skipped when pages shift during the read).
-    // Without one: drop. Listings checked since the read started keep their newer state.
+    // After a complete whole-list read: what wasn't in it leaves. `read` is a Set of the read's IDs and links.
+    // The read can't skip a listing still in stock when others sell (it goes from the most expensive down, last page
+    // first: research R13 of specs/006-sync-only-on-click), so nothing is confirmed by ID first; `confirm` stays
+    // empty. Listings checked since the read started keep their newer state.
     afterFullRead(units, read, startedAt) {
-      const confirm = [], drop = [];
+      const drop = [];
       for (const x of units ? units.values() : []) {
         if (!x || x.inStock === false || (Number(x.ck) || 0) >= startedAt) continue;
         if ((x.id && read.has(x.id)) || read.has(x.u)) continue;
-        if (x.id) { if (confirm.length < 1000) confirm.push(x.id); } else drop.push(x.u);
+        drop.push(x.u);
       }
-      return { confirm, drop };
+      return { confirm: [], drop };
     },
 
     // Wait after a refusal: 10 s doubling, up to 30 min, and never sooner than the watcher's next try.
@@ -346,7 +359,7 @@
     },
   };
 
-  const api = { run, toCSV, live, gradeOf, levelOf, defaults: DEFAULTS, version: "1.3" };
+  const api = { run, toCSV, live, gradeOf, levelOf, defaults: DEFAULTS, version: "1.4" };
   if (typeof window !== "undefined") window.BFASync = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 

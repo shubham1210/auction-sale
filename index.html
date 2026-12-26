@@ -286,6 +286,10 @@ footer p{max-width:80ch;margin:0 0 8px}
       <h3>Sync with BuyFromAuction</h3>
       <div class="src" id="syncInfo"></div>
       <div class="row"><button class="btn" id="syncNew" type="button">Sync new items</button><button class="btn" id="syncFull" type="button">Full refresh</button></div>
+      <div class="resetw" id="clearWrap" hidden><button class="linkbtn" id="clearBtn" type="button">Clear the store</button>
+        <div id="clearAsk" role="group" aria-labelledby="clearQ" hidden><span class="sr" id="clearQ">Clear the store?</span>
+          <p id="clearMsg" style="margin:0 0 8px;color:var(--ink)"></p>
+          <div class="row"><button class="btn" id="clearYes" type="button">Clear</button><button class="btn" id="clearNo" type="button">Keep</button></div></div></div>
       <p style="margin:10px 0 0;font-size:12.5px">“Sync new items” adds products published since your last sync, usually in seconds. “Full refresh” reloads every in-stock product and drops sold-out ones; it can take a few minutes. New batches usually finish by 6 PM, Monday to Saturday.</p>
       <p id="syncMissing" hidden style="margin:10px 0 0;font-size:13px;color:var(--bad)">Sync needs the file bfa-sync.js next to this page. It works on your GitHub Pages copy, not inside claude.ai.</p>
       <div id="syncProg" hidden style="margin-top:12px"><div class="sbar"><i id="syncBar"></i></div><p id="syncStatus" style="margin:8px 0 0;font-size:13px;color:var(--ink)"></p><button class="linkbtn" id="syncCancel" type="button">Cancel</button></div>
@@ -555,10 +559,13 @@ const isPL=x=>x.pl??(x.pl=PLRX.test(x.t));
 let imgOK=null; // null unknown, true/false after probe
 let cur=[];
 
-function setSub(){if(live.mode!=="off"){$("sub").textContent=liveSubText();liveSrcNote(liveLv());return}liveSrcNote(false);
+// The header says when the list was last read and, in the store, that only Sync changes it (feature 006, FR-013).
+function setSub(){
+  if(live.mode!=="off"&&(live.reading||live.mode==="notlive")){$("sub").textContent=liveSubText();liveSrcNote();return}
+  if(SRC.kind==="cleared"){$("sub").textContent="The store is empty · click Sync to read the whole shop";liveSrcNote();return}
   const ls=syncState().lastAt||"";
-  const t=SRC.kind==="live"&&SRC.fullAt?`Your live list, last read in full from BuyFromAuction ${fmtDT(new Date(SRC.fullAt).toISOString())}`:ls?`Synced with BuyFromAuction ${new Date(ls).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}`:SRC.kind==="builtin"?`BuyFromAuction in-stock list, updated ${fmtD(SRC.asOf)} 2026`:(SRC.deltas&&SRC.deltas.length?`Your list, last updated ${SRC.deltas[SRC.deltas.length-1].loaded} with ${SRC.deltas[SRC.deltas.length-1].name}`:`From your file ${SRC.name}`);
-  $("sub").textContent=t+(watchOn()?" · Deal watcher connected":"")}
+  const t=SRC.kind==="live"&&SRC.fullAt?`Synced with BuyFromAuction ${fmtDT(new Date(SRC.fullAt).toISOString())}`:ls?`Synced with BuyFromAuction ${new Date(ls).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}`:SRC.kind==="builtin"?`BuyFromAuction in-stock list, updated ${fmtD(SRC.asOf)} 2026`:(SRC.deltas&&SRC.deltas.length?`Your list, last updated ${SRC.deltas[SRC.deltas.length-1].loaded} with ${SRC.deltas[SRC.deltas.length-1].name}`:`From your file ${SRC.name}`);
+  $("sub").textContent=t+(live.mode!=="off"?" · changes only when you click Sync":watchOn()?" · Deal watcher connected":"");liveSrcNote()}
 
 /* image helpers */
 function imgTag(x){
@@ -575,6 +582,7 @@ function stk(x,cls=""){return `<span class="stk ${x.disc>=58?"t60":""} ${cls}" a
 
 /* categories */
 function buildCats(){
+  if(SRC.kind==="cleared"&&!items.length){$("cats").innerHTML="";$("catMore").hidden=true;return}   // the empty store: no categories
   const L=items.filter(x=>!x.sold),counts={};L.forEach(x=>counts[x.c]=(counts[x.c]||0)+1);
   const list=Object.entries(counts).sort((a,b)=>a[0]==="Other"?1:b[0]==="Other"?-1:b[1]-a[1]);
   const rows=[["",L.length,"All"],...list.map(([c,n])=>[c,n,c])];
@@ -597,6 +605,8 @@ function buildDateOpts(){
   $("dPresets").innerHTML=MAXD?P.map(([l,n])=>{const f=addDays(MAXD,-(n-1));return `<button type="button" data-d="${n}" aria-pressed="${st.dfrom===f&&st.dto===MAXD}">${l}</button>`}).join(""):"";
 }
 function buildFilters(){const L=items.filter(x=>!x.sold);
+  // The empty store offers no filters (feature 006, contract "The empty store"); the Condition group shows itself.
+  const none=SRC.kind==="cleared"&&!items.length;$("filters").querySelectorAll(".fg").forEach(g=>{if(g.id!=="condGroup")g.hidden=none});
   $("discOpts").innerHTML=TIERS.map(T=>`<label class="opt"><input type="checkbox" data-tier="${T.id}" ${st.tiers.has(T.id)?"checked":""}><span class="dchip" style="background:${T.id==="t60"?"var(--sticker)":"var(--soft)"};color:${T.id==="t60"?"var(--sticker-ink)":"var(--ink)"}">${T.label}</span> off<span class="c">${L.filter(T.test).length.toLocaleString("en-IN")}</span></label>`).join("");
   $("presets").innerHTML=PRESETS.map(([l,a,b],i)=>`<button type="button" data-p="${i}" aria-pressed="${st.pmin===a&&st.pmax===b}">${l}</button>`).join("");
   $("cMk").textContent=L.filter(x=>x.e>=0).length;
@@ -681,6 +691,7 @@ function render(reset){
   $("count").innerHTML=`<b>${cur.filter(x=>!x.sold).length.toLocaleString("en-IN")}</b> items`;
   $("savedN").textContent=saved.size;$("savedBtn").setAttribute("aria-pressed",st.savedOnly);
   activeChips();
+  if(!cur.length&&SRC.kind==="cleared"&&!items.length){$("grid").innerHTML=`<div class="empty">The store is empty. Click Sync to read the whole shop.</div>`;$("more").hidden=true;return}
   if(!cur.length){$("grid").innerHTML=`<div class="empty">${st.savedOnly&&!saved.size?"You haven’t saved anything yet. Tap the heart on any item to keep it here.":"No items match these filters. Remove a filter or widen the price range."}<br><button class="btn" type="button" onclick="clearAll()">Clear all filters</button></div>`;$("more").hidden=true;return}
   $("grid").innerHTML=cur.slice(0,st.shown).map(cardHTML).join("");
   $("more").hidden=cur.length<=st.shown;$("more").style.display=$("more").hidden?"none":"";
@@ -890,8 +901,9 @@ function setItems(list,src,showUpd){items=list;SRC=src;closeAll();
   $("q").value="";$("pmin").value="";$("pmax").value="";["fMk","fUnits","fHide"].forEach(i=>$(i).checked=false);$("fSold").checked=true;
   setSub();srcInfo();buildCats();buildFilters();render(true);liveInfo()}
 function srcInfo(){
+  if(SRC.kind==="cleared"){$("srcInfo").textContent="The store is empty.";$("resetWrap").hidden=false;return}
   const n=items.length.toLocaleString("en-IN");
-  const base=SRC.kind==="builtin"||SRC.base==="builtin"?`the built-in list from ${fmtD(BUILTIN.asOf)} 2026`:`your full list <b>${esc(SRC.base||SRC.name)}</b>`;
+  const base=SRC.kind==="builtin"||SRC.base==="builtin"?`the built-in list from ${fmtD(BUILTIN.asOf)} 2026`:SRC.kind==="live"&&!SRC.base&&SRC.fullAt?`your list from the Sync of ${fmtDT(new Date(SRC.fullAt).toISOString())}`:`your full list <b>${esc(SRC.base||SRC.name)}</b>`;
   const ds=SRC.deltas||[];
   $("srcInfo").innerHTML=`<b>Current list:</b> ${n} items, from ${base}`+(ds.length?`, plus ${ds.length} update${ds.length>1?"s":""}: `+ds.slice(-3).map(d=>`${esc(d.name)} (${d.loaded}, ${d.added.toLocaleString("en-IN")} new${d.updated?`, ${d.updated} repriced`:""})`).join("; ")+(ds.length>3?"; and earlier ones":""):"")+".";
   $("resetWrap").hidden=SRC.kind==="builtin";
@@ -958,18 +970,21 @@ function setSyncState(p){try{const cur=syncState();localStorage.setItem(SYNC_KEY
 const fmtDT=iso=>{const d=new Date(iso);if(isNaN(d))return "";return d.toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})};
 function syncSince(){const s=syncState();if(s.lastAt)return new Date(Date.parse(s.lastAt)-15*60e3).toISOString();return MAXD?`${MAXD}T00:00:00Z`:""}
 function syncInfo(){const s=syncState(),via=!ON_SHOP&&watchOn(),lv=liveLv();
-  $("syncFull").textContent=lv?"Re-read the whole shop now":"Full refresh";$("syncNew").hidden=lv;
-  if(lv){$("syncInfo").innerHTML=`Live: the list keeps itself up to date with the shop. ${live.fullAt?`Last full read ${esc(fmtDT(new Date(live.fullAt).toISOString()))}.`:"No full read yet."}`;
-    $("syncFull").classList.add("pri");$("syncNew").classList.remove("pri");$("bridge").hidden=true;$("syncMissing").hidden=true;$("syncFull").disabled=!!live.reading;return}
+  $("syncFull").textContent=lv?"Sync the whole shop":"Full refresh";$("syncNew").hidden=lv;
+  if(lv){$("syncInfo").innerHTML="Reads the whole shop, from the most expensive listing down, which takes a few minutes. This is the only time the store reads the shop: the list changes only when you click it. "
+      +(SRC.kind==="cleared"?"The store is empty.":live.fullAt?`Last Sync ${esc(fmtDT(new Date(live.fullAt).toISOString()))}.`:"Not synced yet: the list is the built-in one.")
+      +(Date.now()<live.backoff.until?` The shop refused a moment ago. You can try again after ${esc(liveClock(live.backoff.until))}.`:"");
+    $("syncFull").classList.add("pri");$("syncNew").classList.remove("pri");$("bridge").hidden=true;$("syncMissing").hidden=true;$("syncFull").disabled=!!live.reading;clearShown();return}
   $("syncInfo").innerHTML=(s.lastAt?`Last synced <b>${esc(fmtDT(s.lastAt))}</b> (${esc(s.lastMode==="full"?"full refresh":"new items")}).`:`Not synced yet. The first time, run a <b>Full refresh</b> so the list covers the whole shop filter.`)+` Shop filter: in stock, ₹${SHOP.minPrice.toLocaleString("en-IN")} to ₹${SHOP.maxPrice.toLocaleString("en-IN")}.`
     +(ON_SHOP?` Running inside the Deal watcher, so Sync reads the shop directly.`:via?` <b>Connected to your Deal watcher tab</b>, so syncs read the shop through it and no bookmark is needed.`:"");
   $("syncFull").classList.toggle("pri",!s.lastAt);$("syncNew").classList.toggle("pri",!!s.lastAt);
   $("bridgeNote").hidden=!s.blocked;if((ON_SHOP||via)&&!syncBusy)$("bridge").hidden=true;
-  const ok=!!window.BFASync;$("syncMissing").hidden=ok;$("syncNew").disabled=$("syncFull").disabled=!ok||syncBusy;
+  const ok=!!window.BFASync;$("syncMissing").hidden=ok;$("syncNew").disabled=$("syncFull").disabled=!ok||syncBusy;clearShown();
 }
+function clearShown(){const hide=!unitsInStock()||syncBusy||!!live.reading;$("clearWrap").hidden=hide;if(hide)clearAsk(false)}
 function bookmarkHref(){const src=new URL("bfa-sync.js",document.baseURI).href;
   return `javascript:(function(){var s=document.createElement('script');s.src=${JSON.stringify(src)}+'?v='+Date.now();s.onerror=function(){alert('Clearance finder: the sync script could not load on this page. Use the console option instead.')};document.documentElement.appendChild(s)})();`}
-function syncProgress(p){const pct=p.total?Math.round(100*p.done/p.total):0;$("syncBar").style.width=pct+"%";$("syncStatus").textContent=`${p.phase}${p.total>1?` (${p.done} of ${p.total})`:""}…`}
+function syncProgress(p){const pct=p.total?Math.round(100*p.done/p.total):0;$("syncBar").style.width=pct+"%";$("syncStatus").textContent=`${p.phase}${p.total>1?` (${p.done} of ${p.total})`:""}${typeof p.price==="number"?` · now at ${inr(p.price)}`:""}…`}
 function syncBusyUI(on,msg){syncBusy=on;$("syncProg").hidden=!on&&!msg;$("syncCancel").hidden=!on;if(msg!=null)$("syncStatus").textContent=msg;if(!on)$("syncBar").style.width=msg?"100%":"0";syncInfo()}
 async function startSync(mode){
   if(liveLv()&&mode==="full"){liveFullRead(true);return}
@@ -1019,11 +1034,12 @@ async function applySync(mode,rawRows,syncedAt,warnings){
   if(mode==="full"){
     if(!groups.length){toast("The shop returned no products, so your list was left as it is.",true);return}
     const prev=new Set();items.forEach(x=>x.us.forEach(u=>prev.add(u)));
-    const list=finish(groups.map(g=>({...g,upd:g.us.some(u=>!prev.has(u))})));
+    const wasCleared=SRC.kind==="cleared";   // after Clear: the whole shop, nothing marked new (feature 006, FR-020)
+    const list=finish(groups.map(g=>({...g,upd:!wasCleared&&g.us.some(u=>!prev.has(u))})));
     const fresh=list.filter(x=>x.upd).length;const now=new Set(rows.map(r=>r.u));const gone=items.filter(x=>!x.us.some(u=>now.has(u))).length;
-    setItems(list,{kind:"file",name:`Full sync ${when}`,base:`a full sync on ${when}`,deltas:[],loaded:when,used:rows.length,skipped:0},fresh>0);
+    setItems(list,{kind:"file",name:`Full sync ${when}`,base:`a full sync on ${when}`,deltas:[],loaded:when,used:rows.length,skipped:0},!wasCleared&&fresh>0);
     await save();setSyncState({lastAt:syncedAt,lastMode:"full",fullAt:syncedAt});setSub();
-    toast(`Full refresh done: ${list.length.toLocaleString("en-IN")} items in stock, ${fresh.toLocaleString("en-IN")} new since your last list, ${gone.toLocaleString("en-IN")} sold out or removed.${warnings.length?" "+warnings[0]:""}`);
+    toast(wasCleared?`Full refresh done: ${list.length.toLocaleString("en-IN")} items in stock.`:`Full refresh done: ${list.length.toLocaleString("en-IN")} items in stock, ${fresh.toLocaleString("en-IN")} new since your last list, ${gone.toLocaleString("en-IN")} sold out or removed.${warnings.length?" "+warnings[0]:""}`);
   }else{
     const m=mergeDelta(items,groups);
     const base=SRC.kind==="builtin"?"builtin":(SRC.base||SRC.name);
@@ -1034,8 +1050,19 @@ async function applySync(mode,rawRows,syncedAt,warnings){
   }
   syncInfo();liveInfo();
 }
-$("syncBtn").onclick=e=>{e.stopPropagation();const p=$("syncPop");p.hidden=!p.hidden;$("syncBtn").setAttribute("aria-expanded",!p.hidden);if(!p.hidden){$("pop").hidden=true;syncInfo()}};
-document.addEventListener("click",e=>{if(!$("syncPop").hidden&&!e.target.closest("#syncPop")&&!e.target.closest("#syncBtn")){$("syncPop").hidden=true;$("syncBtn").setAttribute("aria-expanded","false")}});
+// Clear (feature 006, research R14): after a confirm, the store is empty until the next Sync. It sends nothing, and the
+// saved items, the lease and the visit record stay.
+function unitsInStock(){return items.reduce((a,x)=>a+(x.sold?0:x.us.length),0)}
+function clearAsk(on){$("clearAsk").hidden=!on;$("clearBtn").hidden=on;
+  if(on){$("clearMsg").textContent=`Remove all ${unitsInStock().toLocaleString("en-IN")} listings from the store? Your saved items stay. Sync reads them back from the shop, which takes a few minutes.`;$("clearNo").focus()}}
+async function clearStore(){clearAsk(false);if(syncBusy||live.reading)return;
+  setItems(finish([]),{kind:"cleared",name:"Empty store",at:Date.now()});
+  live.fullAt=0;setSyncState({lastAt:"",lastMode:"",fullAt:""});
+  await save();syncInfo();
+  toast("The store is empty. Click Sync to read the whole shop.")}
+$("clearBtn").onclick=()=>clearAsk(true);$("clearNo").onclick=()=>clearAsk(false);$("clearYes").onclick=clearStore;
+$("syncBtn").onclick=e=>{e.stopPropagation();const p=$("syncPop");p.hidden=!p.hidden;$("syncBtn").setAttribute("aria-expanded",!p.hidden);if(!p.hidden){$("pop").hidden=true;syncInfo()}else clearAsk(false)};
+document.addEventListener("click",e=>{if(!$("syncPop").hidden&&!e.target.closest("#syncPop")&&!e.target.closest("#syncBtn")){$("syncPop").hidden=true;$("syncBtn").setAttribute("aria-expanded","false");clearAsk(false)}});
 $("syncNew").onclick=()=>startSync("new");$("syncFull").onclick=()=>startSync("full");
 $("syncCancel").onclick=()=>{if(syncCtl)syncCtl.abort();else syncBusyUI(false,"Stopped waiting for the shop tab.")};
 $("openShop").onclick=openShopTab;$("copyConsole").onclick=copyConsole;
@@ -1066,7 +1093,7 @@ window.addEventListener("message",e=>{
   if(!SHOP_RX.test(e.origin)||!e.source)return;const d=e.data;if(!d||d.source!=="bfa-watcher")return;
   const was=watchOn();WATCH.win=e.source;WATCH.origin=e.origin;WATCH.seen=Date.now();
   if(d.type==="fetched"){const f=WATCH.wait.get(d.id);if(f)f(d)}
-  else if(d.type==="live"){WATCH.snap={rows:Array.isArray(d.rows)?d.rows:[],gone:Array.isArray(d.gone)?d.gone:[]};if(live.mode!=="off")liveSnapshot(WATCH.snap);else liveInfo()}
+  else if(d.type==="live"){WATCH.snap={rows:Array.isArray(d.rows)?d.rows:[],gone:Array.isArray(d.gone)?d.gone:[]};if(live.mode==="off")liveInfo()}
   else if(d.type==="hello"&&!d.reply)watchHello(e.source);
   else if(d.type==="shown"){WATCH.shown=!!d.on;dispatchEvent(new Event("live-shown"))}
   if(was)return;
@@ -1110,8 +1137,7 @@ function liveDiff(){const sn=WATCH.snap;if(!sn||!booted||!watchOn())return null;
     const x=byU.get(u);if(!x){if(at>cut.add)fresh.push(r)}else if(x.s!==s&&at>cut.change)moved.push(r)}
   for(const g of sn.gone){const u=String(g&&g.u||"");if(Number(g&&g.at)>cut.change&&byU.has(u))gone.add(u)}
   return {fresh,moved,gone:[...gone]}}
-function liveInfo(){if(live.mode!=="off"){const n=live.pending.size;$("liveBar").hidden=!n;$("liveGo").textContent="Show them";
-    if(n)$("liveMsg").textContent=`${n.toLocaleString("en-IN")} new listing${n===1?" fits":"s fit"} your filters`;return}
+function liveInfo(){if(live.mode!=="off"){$("liveBar").hidden=true;return}
   $("liveGo").textContent="Update the list";const d=liveDiff(),pl=(n,one,many)=>`${n.toLocaleString("en-IN")} ${n===1?one:many}`;
   const parts=d?[d.fresh.length&&pl(d.fresh.length,"new listing","new listings"),d.moved.length&&pl(d.moved.length,"price change","price changes"),d.gone.length&&pl(d.gone.length,"listing sold out","listings sold out")].filter(Boolean):[];
   $("liveBar").hidden=!parts.length;if(parts.length)$("liveMsg").textContent=`Your Deal watcher has seen ${parts.join(", ")} that this list doesn’t show yet.`}
@@ -1140,31 +1166,30 @@ $("liveGo").onclick=applyLive;
 watchPing();setInterval(watchPing,30e3);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)watchPing()});
 
-/* ---------- Live list (specs/004-live-browse-store) ----------
-   While a Deal watcher tab is connected, the list keeps itself up to date with the shop, cheapest first:
-     1. the watcher's snapshots (after each of its checks) are applied in place;
-     2. listings on screen for 2 s, and the item opened, are checked with the shop by ID;
-     3. the whole shop is re-read when the last complete read is over LIVE.fullEveryMin old.
-   Every read goes through the watcher, whose queue keeps them behind its own checks, and only while this
-   page is on screen. Changes edit groups where they are (never setItems), so filters, sort and scroll stay
-   put; a sold group's card goes at once (or shows "Sold out" with "Hide sold-out items" off, feature 005). A listing leaves only on
-   the shop's word. The rules are pure functions in bfa-sync.js (BFASync.live). */
-const LIVE={fullEveryMin:30,staleUpdatingMs:2*3600e3,dwellMs:2000,freshMs:120000,openFreshMs:60000,
-  checksPerMin:6,checkBurst:2,idsPerCheck:50,confirmMax:1000,leaseMs:60000,leaseRenewMs:20000,
-  visitGapMs:600000,visitBeatMs:60000,saveEveryMs:30000,topPx:200,watcherGoneMs:150000};
-const live={mode:"off",reason:"",fullAt:0,lastNews:0,reading:null,backoff:{streak:0,until:0},readCtl:null,retryT:0,
-  snapAt:0,pending:new Set(),cutoff:0,want:new Map(),inCheck:null,tokens:LIVE.checkBurst,checking:false,failAt:new Map(),
-  saveT:0,countT:0,told:false,goneSince:0,open:null};
+/* ---------- The store's list and Sync (specs/004-live-browse-store, specs/006-sync-only-on-click) ----------
+   While a Deal watcher tab is connected, the store reads the shop only when the user clicks Sync, through the
+   watcher (whose queue keeps it behind its own checks), and only while this page is on screen. A Sync reads every
+   in-stock listing from the most expensive down, then applies the result in one quiet step and redraws the screen
+   once, keeping the search, filters, sort and the listing in view (never setItems). A listing the finished read
+   didn't return leaves: the latest Sync is the whole truth. With "Hide sold-out items" off, a sold group shows
+   "Sold out" until the page is left (feature 005). Nothing else reads the shop or changes the list: not a timer,
+   not scrolling, not opening an item, not the watcher's own findings. The rules are pure functions in bfa-sync.js
+   (BFASync.live). */
+const LIVE={leaseMs:60000,leaseRenewMs:20000,visitGapMs:600000,visitBeatMs:60000,watcherGoneMs:150000};
+const live={mode:"off",reason:"",fullAt:0,reading:null,backoff:{streak:0,until:0},readCtl:null,
+  cutoff:0,told:false,goneSince:0,open:null,visitDrawn:false,quiet:false,awaitUntil:0};
 const LV={byUrl:new Map(),byId:new Map(),byKey:new Map(),gone:new Map()};
 const LIVE_TAB=Math.random().toString(36).slice(2);
-const liveFilesOK=()=>!!(window.BFASync&&BFASync.live&&Number(BFASync.version)>=1.3);
+const liveFilesOK=()=>!!(window.BFASync&&BFASync.live&&Number(BFASync.version)>=1.4);
 const liveOn=()=>liveFilesOK()&&watchOn();
 // bfa-sync.js loads after this script (defer), and from a slow host after the list is shown: until the
 // page has finished loading, a missing BFASync means "not here yet", not "out of step".
 let liveDomDone=false;
 document.addEventListener("DOMContentLoaded",()=>{liveDomDone=true;if(live.mode==="off"||live.reason==="files")liveStart()},{once:true});
-const liveLv=()=>live.mode==="live"||live.mode==="updating";
-const liveFresh=()=>!live.fullAt||Date.now()-live.fullAt>LIVE.staleUpdatingMs?"updating":"live";
+// The store syncs through the watcher in mode "live", and after a refusal, offline or a quiet watcher too ("notlive"):
+// the click is then answered with the reason. Only out-of-step files fall back to the classic Sync.
+const liveLv=()=>live.mode==="live"||(live.mode==="notlive"&&live.reason!=="files");
+const liveClock=v=>new Date(v).toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata",hour:"numeric",minute:"2-digit"});
 
 function liveSetMode(mode,reason=""){const was=live.mode+live.reason;live.mode=mode;live.reason=mode==="notlive"?reason:"";
   if(mode!=="notlive")live.told=false;
@@ -1174,10 +1199,10 @@ function liveStart(){
   live.fullAt=Number(SRC.fullAt)||live.fullAt||0;
   if(Array.isArray(SRC.gone))SRC.gone.forEach(g=>{if(g&&g.u&&Date.now()-g.ck<864e5)LV.gone.set(g.u,{id:g.id||0,u:g.u,ck:g.ck,inStock:false})});
   live.goneSince=0;
-  if(liveOn()){liveIndex();liveSetMode(liveFresh());liveTimers();liveVisit();liveDue()}
+  if(liveOn()){liveIndex();liveSetMode("live");liveTimers();liveVisit()}
   else if(watchOn()&&!liveFilesOK()&&(window.BFASync||liveDomDone))liveSetMode("notlive","files");
 }
-function liveStop(){if(live.readCtl)live.readCtl.abort();live.want.clear();live.pending.clear();liveSetMode("off")}
+function liveStop(){if(live.readCtl)live.readCtl.abort();liveSetMode("off")}
 
 /* the list: groups (items) with links (us) and the shop's IDs (ids) side by side */
 function idsOf(x){if(!Array.isArray(x.ids)||x.ids.length!==x.us.length)x.ids=x.us.map(()=>0);return x.ids}
@@ -1193,9 +1218,9 @@ function liveDerive(x){x.n=x.us.length;if(x.us.length&&!x.us.includes(x.u))x.u=x
   x.isNew=!!x.pub&&!!NEWCUT&&x.pub>=NEWCUT}
 function liveRange(){const ds=items.map(x=>x.pub).filter(Boolean).sort();MIND=ds[0]||"";MAXD=ds[ds.length-1]||"";
   NEWCUT=MAXD?addDays(MAXD,-6):"";items.forEach(x=>x.isNew=!!x.pub&&!!NEWCUT&&x.pub>=NEWCUT)}
-function replaceCard(x){const el=$("grid").querySelector(`article.card[data-i="${x.i}"]`);if(el)el.outerHTML=cardHTML(x)}
+function replaceCard(x){if(live.quiet)return;const el=$("grid").querySelector(`article.card[data-i="${x.i}"]`);if(el)el.outerHTML=cardHTML(x)}
 // A group that sold (or was emptied by regrouping) while "Hide sold-out items" is on: its card goes at once (feature 005).
-function dropCard(g){const el=$("grid").querySelector(`article.card[data-i="${g.i}"]`);if(el)el.remove();const k=cur.indexOf(g);if(k>=0){cur.splice(k,1);if(k<st.shown)st.shown--}liveCount()}
+function dropCard(g){if(live.quiet)return;const el=$("grid").querySelector(`article.card[data-i="${g.i}"]`);if(el)el.remove();const k=cur.indexOf(g);if(k>=0){cur.splice(k,1);if(k<st.shown)st.shown--}liveCount()}
 // New listings, or listings back in stock: join the group with the same title and price, or start a group at the end.
 function liveAdd(rows,at){const out=[];
   for(const r of rows){const u=String(r.u||"");if(!/^https:\/\/(www\.)?buyfromauction\.in\//.test(u)||LV.byUrl.has(u))continue;
@@ -1234,8 +1259,8 @@ function liveGrade(list,at){if(!list||!list.length)return 0;liveIndex();let n=0;
     if(!G.us.length){unkey(G);G.sold=true;G.merged=true;dropCard(G)}else{liveDerive(G);replaceCard(G)}}
   if(n)liveIndex();return n}
 function liveChecked(list,at){for(const e of list){const g=LV.byUrl.get(e.u);if(g)g.ck=Math.max(g.ck||0,Number(e.at)||at)}}
-// After any batch of changes: indexes, arrivals, counts, saving, and the open detail panel.
-function liveAfter(added){liveIndex();if(added&&added.length)liveArrive(added);liveCounts();liveSave();liveDrawer()}
+// After a batch of changes: the indexes and the open detail panel. The screen is redrawn by the caller, once.
+function liveAfter(){liveIndex();liveDrawer()}
 
 /* reading through the watcher, with back-off after refusals (research R10) */
 async function liveFetch(url,opts={}){
@@ -1256,72 +1281,79 @@ async function liveFetch(url,opts={}){
 function liveRefused(reason,until){const now=Date.now();live.refusedAt=now;
   live.backoff.until=now+BFASync.live.backoffMs(live.backoff.streak,until,now);live.backoff.streak++;
   liveSetMode("notlive",reason);
-  if(!live.told){live.told=true;toast(reason==="challenge"?"The shop asked for a security check, so the list isn’t live for now. It will try again on its own.":"The shop is refusing requests, so the list isn’t live for now. It will try again on its own.",true)}
-  clearTimeout(live.retryT);live.retryT=setTimeout(()=>{liveDue();livePump()},live.backoff.until-now+50)}
+  if(!live.told){live.told=true;toast(`${reason==="challenge"?"The shop asked for a security check":"The shop is refusing requests"}, so nothing was changed. Try Sync again after ${liveClock(live.backoff.until)}.`,true)}}
 // A success counts only if its request started after the last refusal (an older one was already on its way).
-function liveGood(t0){if(t0<(live.refusedAt||0))return;live.backoff.streak=0;if(live.mode==="notlive"&&live.reason!=="files")liveSetMode(liveFresh())}
+function liveGood(t0){if(t0<(live.refusedAt||0))return;live.backoff.streak=0;if(live.mode==="notlive"&&live.reason!=="files")liveSetMode("live")}
 
-/* the whole-list read (research R3, R4) */
+/* the whole-list read, only when the user clicks Sync (specs/006-sync-only-on-click, research R1, R3, R4, R8) */
 async function liveFullRead(byUser){
-  if(!liveOn()||live.reading||Date.now()<live.backoff.until)return;
-  if(!liveLease()){if(byUser)toast("Another tab with this list is reading the shop; this one will take its result.");return}
-  // Two tabs whose timers fire together can both find the lease free: wait a moment, then make sure it is still ours.
+  const say=(m,err)=>{if(byUser)toast(m,err)};
+  // Every click is answered: the read, or why it can't run now (contract watcher-link.md, "Guards").
+  if(!liveOn()){say("Sync needs your Deal watcher tab, and it has stopped answering. Keep it open and try again.",true);return}
+  if(live.reading){say("A Sync is already running.");return}
+  if(Date.now()<live.backoff.until){say(`The shop refused a moment ago. You can try Sync again after ${liveClock(live.backoff.until)}.`,true);return}
+  const other="Another tab with this list is reading the shop. This tab will take its result.";
+  if(!liveLease()){live.awaitUntil=Date.now()+600000;say(other);return}
+  // Two tabs clicked together can both find the lease free: wait a moment, then make sure it is still ours.
   live.reading={done:0,total:1,startedAt:Date.now()};
   await new Promise(r=>setTimeout(r,200+Math.random()*500));
-  if(!liveLeaseMine()){live.reading=null;if(byUser)toast("Another tab with this list is reading the shop; this one will take its result.");return}
+  if(!liveLeaseMine()){live.reading=null;live.awaitUntil=Date.now()+600000;say(other);return}
   const startedAt=Date.now(),first=!live.fullAt;
   live.reading={done:0,total:1,startedAt};live.readCtl=new AbortController();
-  if(live.mode!=="notlive")liveSetMode(liveFresh());else setSub();
+  if(live.mode!=="notlive")liveSetMode("live");else setSub();
   // The lease is renewed only while on screen: a read paused off screen lets it lapse, so the tab in view can
-  // read instead; each request checks it again, and a paused read that lost it stops (that tab adopts the result).
+  // read instead; each request checks it again, and a paused read that lost it stops (that tab takes the result).
   const renew=setInterval(()=>{if(onScreen())liveLease()},LIVE.leaseRenewMs);
   liveIndex();const knownDates=new Map();items.forEach(x=>idsOf(x).forEach(id=>{if(id&&x.pub)knownDates.set(id,x.pub)}));
   if(byUser)syncBusyUI(true,"Reading the shop…");
   try{
-    const res=await BFASync.run({origin:SHOP.origin,minPrice:SHOP.minPrice,maxPrice:SHOP.maxPrice,fetch:async(u,o)=>{await liveShown(o&&o.signal);if(!liveLease()){if(live.readCtl)live.readCtl.abort();throw new DOMException("Another tab is reading the shop","AbortError")}return liveFetch(u,o)},
+    const res=await BFASync.run({origin:SHOP.origin,minPrice:SHOP.minPrice,maxPrice:SHOP.maxPrice,fetch:async(u,o)=>{
+        if(!onScreen()&&live.reading){live.reading.paused=true;setSub()}
+        await liveShown(o&&o.signal);
+        if(live.reading&&live.reading.paused){live.reading.paused=false;setSub()}
+        if(!liveLease()){live.awaitUntil=Date.now()+600000;if(live.readCtl)live.readCtl.abort();throw new DOMException("Another tab is reading the shop","AbortError")}
+        return liveFetch(u,o)},
       signal:live.readCtl.signal,concurrency:1,retries:0,timeoutMs:600000,knownDates,
-      onProgress:p=>{if(live.reading){live.reading.done=p.done;live.reading.total=p.total}setSub();if(byUser)syncProgress(p)}});
-    const rows=cleanSyncRows(res.rows);liveIndex();
-    // IDs for listings that had none (the built-in list): their cards change from "Open to add" to "Add to cart" (feature 005).
-    const gotIds=new Set();for(const r of rows){const g=LV.byUrl.get(r.u);if(g&&r.id){const ids=idsOf(g);if(!ids.some(Boolean))gotIds.add(g);ids[g.us.indexOf(r.u)]=r.id;LV.byId.set(r.id,r.u)}}gotIds.forEach(replaceCard);
-    const ch=BFASync.live.fromRows(liveUnits(),rows,startedAt);liveGrade(ch.graded,startedAt);
-    const added=liveAdd([...ch.added,...ch.back].map(r=>first?{...r,fs:1}:r),startedAt);
-    ch.priced.forEach(p=>livePrice(p.u,p.s,p.r,p.at));liveChecked(ch.seen,startedAt);liveIndex();
-    const read=new Set();rows.forEach(r=>{read.add(r.u);if(r.id)read.add(r.id)});
-    const miss=BFASync.live.afterFullRead(liveUnits(),read,startedAt);
-    const dropped=liveSold(miss.drop,startedAt).length;liveIndex();
-    const conf=await liveConfirm(miss.confirm);
-    live.fullAt=Math.max(live.fullAt,startedAt);live.lastNews=Date.now();live.reading=null;
-    SRC={...SRC,graded:1};   // read with grades (bfa-sync.js 1.3): no need to read again at once (feature 005, FR-014)
-    liveRange();liveAfter(added);await liveSaveNow(true);if(imgOK===false)probe();
-    liveSetMode(liveFresh());
-    if(byUser){syncBusyUI(false,"");const n=items.reduce((a,x)=>a+(x.sold?0:x.us.length),0);
-      toast(`Whole shop re-read: ${n.toLocaleString("en-IN")} in stock, ${added.length.toLocaleString("en-IN")} new, ${(dropped+conf.sold).toLocaleString("en-IN")} sold, ${(ch.priced.length+conf.priced).toLocaleString("en-IN")} repriced.`)}
+      onProgress:p=>{if(live.reading)Object.assign(live.reading,{done:p.done,total:p.total,phase:p.phase,price:p.price});setSub();if(byUser)syncProgress(p)}});
+    const rows=cleanSyncRows(res.rows);
+    // The shop returned nothing at all: no reason to empty the list.
+    if(!rows.length)throw Object.assign(new Error("empty"),{empty:true});
+    // The whole result is applied in one quiet step: the data first, then the screen once (research R3).
+    const anchor=liveAnchor(),wasEmpty=SRC.kind==="cleared";let ch=null,fresh=0,dropped=0;live.quiet=true;
+    try{
+      liveIndex();
+      // What the finished read didn't return leaves: the latest Sync is the whole truth (research R4). Worked out
+      // before this read's own changes: they date a whole group, which would hide a sold listing behind one read.
+      const read=new Set();rows.forEach(r=>{read.add(r.u);if(r.id)read.add(r.id)});
+      const miss=BFASync.live.afterFullRead(liveUnits(),read,startedAt);
+      // IDs for listings that had none (the built-in list): their cards change from "Open to add" to "Add to cart" (feature 005).
+      const gotIds=new Set();for(const r of rows){const g=LV.byUrl.get(r.u);if(g&&r.id){const ids=idsOf(g);if(!ids.some(Boolean))gotIds.add(g);ids[g.us.indexOf(r.u)]=r.id;LV.byId.set(r.id,r.u)}}gotIds.forEach(replaceCard);
+      ch=BFASync.live.fromRows(liveUnits(),rows,startedAt);liveGrade(ch.graded,startedAt);
+      fresh=ch.added.length+ch.back.length;liveAdd([...ch.added,...ch.back].map(r=>first?{...r,fs:1}:r),startedAt);
+      ch.priced.forEach(p=>livePrice(p.u,p.s,p.r,p.at));liveChecked(ch.seen,startedAt);liveIndex();
+      dropped=miss.drop.length;liveSold(miss.drop,startedAt);liveIndex();
+      live.fullAt=Math.max(live.fullAt,startedAt);
+      SRC={...SRC,graded:1};   // read with grades: no need to read again for them (feature 005, FR-014)
+      liveRange();
+    }finally{live.quiet=false}
+    live.reading=null;liveRedraw(anchor);await liveSaveNow(true);if(imgOK===false)probe();
+    liveSetMode("live");
+    if(byUser){syncBusyUI(false,"");const n=items.reduce((a,x)=>a+(x.sold?0:x.us.length),0),f=v=>v.toLocaleString("en-IN");
+      toast(wasEmpty?`Synced: ${f(n)} in stock.`:`Synced: ${f(n)} in stock, ${f(fresh)} new, ${f(dropped)} sold, ${f(ch.priced.length)} repriced.`)}
   }catch(e){
     live.reading=null;
-    if(byUser)syncBusyUI(false,e&&e.name==="AbortError"?"Stopped. Nothing was changed.":"The read didn’t finish, so nothing was changed.");
+    if(byUser){if(e&&e.empty){syncBusyUI(false,"");toast("The shop returned no listings, so nothing was changed.",true)}
+      else syncBusyUI(false,e&&e.name==="AbortError"?"Stopped. Nothing was changed.":"The read didn’t finish, so nothing was changed.")}
   }finally{clearInterval(renew);liveLeaseFree();live.readCtl=null;setSub();syncInfo()}
 }
-// Listings a complete read didn't return: ask by ID before they leave (a listing can be skipped when pages shift).
-async function liveConfirm(ids){let sold=0,priced=0;
-  for(let i=0;i<Math.min(ids.length,LIVE.confirmMax);i+=LIVE.idsPerCheck){
-    try{const a=await liveById(ids.slice(i,i+LIVE.idsPerCheck));sold+=a.sold;priced+=a.priced}catch(e){break}}
-  return {sold,priced}}
-async function liveById(ids){
-  const url=`${SHOP.origin}/wp-json/wc/store/v1/products?include=${ids.join(",")}&per_page=${ids.length}&stock_status=instock&_fields=id,prices,is_in_stock,is_purchasable,attributes`;
-  const res=await liveFetch(url);if(!res.ok)throw Object.assign(new Error(`HTTP ${res.status}`),{status:res.status});
-  const at=Date.now(),ans=BFASync.live.byIdAnswer(ids,await res.json(),at);
-  if(!ans.ok)return {sold:0,priced:0,ok:false};
-  liveIndex();const soldLinks=ans.sold.map(id=>LV.byId.get(id)).filter(Boolean);liveSold(soldLinks,at);
-  const gl=[];for(const [id,p] of ans.inStock){if(typeof p.g!=="string")continue;const u=LV.byId.get(id),G=u&&LV.byUrl.get(u);if(G&&(G.g||"")!==p.g)gl.push({u,g:p.g})}
-  liveGrade(gl,at);
-  let priced=0;for(const [id,p] of ans.inStock){const u=LV.byId.get(id),g=u&&LV.byUrl.get(u);if(!g)continue;
-    if(g.s!==p.s||g.r!==p.r){livePrice(u,p.s,p.r,at);priced++}else{liveChecked([{u,at}],at);g.chk=null}}
-  ids.forEach(id=>{const u=LV.byId.get(id),g=u&&LV.byUrl.get(u);if(g)live.failAt.delete(g)});
-  live.lastNews=at;liveAfter([]);return {sold:soldLinks.length,priced,ok:true}}
-function liveDue(){
-  if(live.mode==="off"||!liveOn()||!onScreen()||live.reading||Date.now()<live.backoff.until)return;
-  if(!live.fullAt||!SRC.graded||Date.now()-live.fullAt>LIVE.fullEveryMin*60000)liveFullRead(false)}
+// The cards in view before a Sync's one update (up to 8, in order), so the same listing stays in view after it (research R3).
+function liveAnchor(){if(scrollY<4)return null;const out=[];
+  for(const el of $("grid").querySelectorAll("article.card")){const r=el.getBoundingClientRect();
+    if(r.bottom>0&&r.top<innerHeight){out.push({i:el.dataset.i,top:r.top});if(out.length>=8)break}}
+  return out}
+// The one redraw after a Sync: the results (search, filters and sort kept), the categories, the filters and the open panel.
+function liveRedraw(a){render(false);buildCats();buildFilters();liveDrawer();
+  if(a)for(const e of a){const el=$("grid").querySelector(`article.card[data-i="${e.i}"]`);if(el){scrollBy(0,el.getBoundingClientRect().top-e.top);break}}}
 
 /* one whole-list read across tabs (research R8) */
 function liveLease(){try{const now=Date.now(),l=JSON.parse(localStorage.getItem("bfa-finder-lease")||"null");
@@ -1334,93 +1366,46 @@ function liveShown(signal){return new Promise((res,rej)=>{if(onScreen())return r
 function liveLeaseMine(){try{const l=JSON.parse(localStorage.getItem("bfa-finder-lease")||"null");return !l||l.tab===LIVE_TAB}catch(e){return true}}
 function liveLeaseFree(){try{const l=JSON.parse(localStorage.getItem("bfa-finder-lease")||"null");if(l&&l.tab===LIVE_TAB)localStorage.removeItem("bfa-finder-lease")}catch(e){}}
 addEventListener("storage",e=>{if(e.key==="bfa-finder-rev"&&e.newValue&&live.mode!=="off")liveAdopt()});
-async function liveAdopt(){let v=null;try{v=await IDB.get("dataset")}catch(e){return}
+// Another tab's finished Sync, taken only while a click here is waiting for it (research R9), in one quiet step.
+async function liveAdopt(){if(!(Date.now()<live.awaitUntil))return;let v=null;try{v=await IDB.get("dataset")}catch(e){return}
   if(!v||!Array.isArray(v.rows)||!v.src||!(Number(v.src.fullAt)>live.fullAt))return;
   const at=Number(v.src.fullAt),rows=[];
   if(live.reading&&live.reading.startedAt<at&&live.readCtl)live.readCtl.abort();   // another tab finished a newer read
   unpack(v.rows).forEach(x=>{idsOf(x);x.us.forEach((u,k)=>rows.push({id:x.ids[k]||0,t:x.t,s:x.s,r:x.r,u,img:x.img,pub:x.pub,...(v.src.graded?{g:x.g||""}:{})}))});
-  liveIndex();const gotIds=new Set();for(const r of rows){const g=LV.byUrl.get(r.u);if(g&&r.id&&!idsOf(g)[g.us.indexOf(r.u)]){if(!g.ids.some(Boolean))gotIds.add(g);g.ids[g.us.indexOf(r.u)]=r.id}}gotIds.forEach(replaceCard);
-  const ch=BFASync.live.fromRows(liveUnits(),rows,at);liveGrade(ch.graded,at);if(v.src.graded)SRC={...SRC,graded:1};const added=liveAdd([...ch.added,...ch.back],at);
-  ch.priced.forEach(p=>livePrice(p.u,p.s,p.r,p.at));liveChecked(ch.seen,at);liveIndex();
-  const have=new Set(rows.map(r=>r.u)),drop=[];for(const [u,g] of LV.byUrl)if(!have.has(u)&&(g.ck||0)<at)drop.push(u);liveSold(drop,at);
-  live.fullAt=Math.max(live.fullAt,at);live.lastNews=Date.now();liveRange();liveAfter(added);
-  if(live.mode==="updating"||(live.mode==="live"))liveSetMode(liveFresh());else setSub()}
+  const anchor=liveAnchor();live.quiet=true;
+  try{
+    liveIndex();
+    // What the other tab's read didn't return, worked out before its changes date whole groups.
+    const have=new Set(rows.map(r=>r.u)),drop=[];for(const [u,g] of LV.byUrl)if(!have.has(u)&&(g.ck||0)<at)drop.push(u);
+    const gotIds=new Set();for(const r of rows){const g=LV.byUrl.get(r.u);if(g&&r.id&&!idsOf(g)[g.us.indexOf(r.u)]){if(!g.ids.some(Boolean))gotIds.add(g);g.ids[g.us.indexOf(r.u)]=r.id}}gotIds.forEach(replaceCard);
+    const ch=BFASync.live.fromRows(liveUnits(),rows,at);liveGrade(ch.graded,at);if(v.src.graded)SRC={...SRC,graded:1};liveAdd([...ch.added,...ch.back],at);
+    ch.priced.forEach(p=>livePrice(p.u,p.s,p.r,p.at));liveChecked(ch.seen,at);liveIndex();
+    liveSold(drop,at);
+    live.fullAt=Math.max(live.fullAt,at);liveRange();liveIndex();
+  }finally{live.quiet=false}
+  live.awaitUntil=0;liveRedraw(anchor);setSub()}
 
-/* saving: at most every 30 s, and when the tab is hidden; sold groups are left out */
-function liveSave(){if(live.saveT)return;live.saveT=setTimeout(()=>liveSaveNow(false),LIVE.saveEveryMs)}
-async function liveSaveNow(rev){clearTimeout(live.saveT);live.saveT=0;
+/* saving: after each Sync; sold groups are left out */
+async function liveSaveNow(rev){
   const gone=[...LV.gone.values()].filter(g=>Date.now()-g.ck<864e5);
-  SRC={...SRC,kind:"live",name:"Live list",base:SRC.kind==="builtin"?"builtin":(SRC.base||SRC.name),fullAt:live.fullAt,gone};
+  SRC={...SRC,kind:"live",name:"Live list",base:SRC.kind==="builtin"?"builtin":SRC.kind==="cleared"?"":SRC.kind==="live"?(SRC.base??""):(SRC.base||SRC.name),fullAt:live.fullAt,gone};
   try{await IDB.set("dataset",{rows:pack(items.filter(x=>!x.sold&&x.us.length)),src:SRC,bv:BUILTIN.asOf});
     if(rev)localStorage.setItem("bfa-finder-rev",String(Date.now()))}catch(e){}}
 
-/* the watcher's snapshots (research R6, FR-003) */
-function liveSnapshot(sn){if(!liveFilesOK()||!booted)return;liveIndex();
-  const after=live.snapAt,rows=sn.rows.filter(r=>r&&Number(r.at)>after),gone=sn.gone.filter(g=>g&&Number(g.at)>after);
-  let max=after;rows.forEach(r=>{if(Number(r.at)>max)max=Number(r.at)});gone.forEach(g=>{if(Number(g.at)>max)max=Number(g.at)});
-  const units=liveUnits(),ch=BFASync.live.fromRows(units,rows,0),sold=BFASync.live.fromGone(units,gone);
-  // A listing the list doesn't have is new only if the watcher saw it after the last complete read.
-  const added=liveAdd([...ch.added.filter(r=>r.at>live.fullAt),...ch.back],0);
-  ch.priced.forEach(p=>livePrice(p.u,p.s,p.r,p.at));liveChecked(ch.seen,0);liveIndex();liveSold(sold,0);
-  // Grades from every row, not only the newer ones: the watcher learns a grade without the listing changing (feature 005).
-  liveGrade(BFASync.live.fromRows(liveUnits(),sn.rows,0).graded,0);
-  live.snapAt=max;if(rows.length||gone.length)live.lastNews=Date.now();
-  if(added.length)liveFetchDates(added);liveAfter(added)}
-async function liveFetchDates(groups){const want=new Set(groups),ids=[...new Set(groups.flatMap(g=>idsOf(g).filter(Boolean)))];
-  for(let i=0;i<ids.length;i+=100){const b=ids.slice(i,i+100);
-    try{const r=await liveFetch(`${SHOP.origin}/wp-json/wp/v2/product?include=${b.join(",")}&per_page=${b.length}&orderby=include&_fields=id,date_gmt`);
-      if(!r.ok)return;const j=await r.json();liveIndex();
-      (Array.isArray(j)?j:[]).forEach(x=>{const d=String(x&&x.date_gmt||"").slice(0,10),u=LV.byId.get(Number(x&&x.id)),g=u&&LV.byUrl.get(u);
-        if(g&&want.has(g)&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&d!==g.pub){g.pub=d;liveDerive(g);replaceCard(g)}});
-      liveRange()}catch(e){return}}}
-
-/* arrivals without moving the view (FR-006) */
-function liveArrive(gs){if(!booted)return;const T=[...st.tiers].map(id=>TIERS.find(t=>t.id===id)),inCur=new Set(cur);
-  const fit=gs.filter(g=>!inCur.has(g)&&fits(g,T));if(!fit.length)return;
-  const atTop=st.sort==="new"&&$("grid").getBoundingClientRect().top>-LIVE.topPx&&!live.pending.size&&fit.length<=PAGE;
-  if(atTop){fit.sort((a,b)=>b.pub.localeCompare(a.pub)||b.disc-a.disc);cur.unshift(...fit);st.shown+=fit.length;
-    const empty=$("grid").querySelector(".empty");if(empty){render(false);return}
-    $("grid").insertAdjacentHTML("afterbegin",fit.map(cardHTML).join(""));liveCount()}
-  else{fit.forEach(g=>live.pending.add(g));liveInfo()}}
-function liveShowPending(){live.pending.clear();render(true);scrollTo(0,0);liveInfo()}
-function liveOnRender(reset){if(typeof live==="undefined")return;if(reset)live.pending.clear();liveInfo()}
+function liveOnRender(){if(typeof live==="undefined")return;liveInfo()}
 function liveCount(){$("count").innerHTML=`<b>${cur.filter(x=>!x.sold).length.toLocaleString("en-IN")}</b> items`}
-function liveCounts(){if(live.countT)return;live.countT=setTimeout(()=>{live.countT=0;
-  buildCats();liveCount();
-  if($("filters").contains(document.activeElement)&&/^(INPUT|SELECT)$/.test(document.activeElement.tagName)){liveCounts();return}
-  buildFilters()},2000)}
-
-/* checking what is on screen and the item opened (research R5, FR-004) */
-function liveWant(ids,prio){const now=Date.now();
-  for(const id of ids){if(!id)continue;const u=LV.byId.get(id),g=u&&LV.byUrl.get(u);if(!g)continue;
-    if(g.ck&&now-g.ck<(prio===0?LIVE.openFreshMs:LIVE.freshMs)&&!live.failAt.has(g))continue;
-    const p=live.want.get(id);if(p==null||prio<p)live.want.set(id,prio)}
-  liveDrawer();livePump()}
-async function livePump(){
-  if(live.mode==="off"||!liveOn()||!onScreen()||live.checking||live.tokens<1||Date.now()<live.backoff.until||!live.want.size)return;
-  const ids=[...live.want.entries()].sort((a,b)=>a[1]-b[1]).slice(0,LIVE.idsPerCheck).map(e=>e[0]);
-  ids.forEach(id=>live.want.delete(id));live.tokens--;live.checking=true;live.inCheck=new Set(ids);liveDrawer();
-  try{const a=await liveById(ids);if(!a.ok)ids.forEach(id=>{const u=LV.byId.get(id),g=u&&LV.byUrl.get(u);if(g)live.failAt.set(g,Date.now())})}
-  catch(e){const now=Date.now();ids.forEach(id=>{const u=LV.byId.get(id),g=u&&LV.byUrl.get(u);if(g)live.failAt.set(g,now)})}
-  finally{live.checking=false;live.inCheck=null;liveDrawer();livePump()}}
-const LIVEOBS="IntersectionObserver" in window?new IntersectionObserver(es=>{for(const en of es){const el=en.target;
-  if(en.isIntersecting&&en.intersectionRatio>=.5){if(!el._lt)el._lt=setTimeout(()=>{el._lt=0;const g=items[+el.dataset.i];
-      if(g&&!g.sold&&live.mode!=="off"&&el.isConnected)liveWant(idsOf(g).filter(Boolean),1)},LIVE.dwellMs)}
-  else if(el._lt){clearTimeout(el._lt);el._lt=0}}},{threshold:[0,.5]}):null;
-if(LIVEOBS)new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)if(n.nodeType===1&&n.matches("article.card"))LIVEOBS.observe(n)}).observe($("grid"),{childList:true});
 
 /* the detail panel's check line */
-function liveAgo(t){const s=Math.max(0,Math.round((Date.now()-t)/1000));return s<60?`${s} s`:s<3600?`${Math.round(s/60)} min`:`${Math.round(s/3600)} h`}
-function liveCheckLine(x){
-  const ids=idsOf(x).filter(Boolean),busy=ids.some(id=>live.want.has(id)||(live.inCheck&&live.inCheck.has(id)));
-  if(x.sold)return `Sold · checked with the shop ${liveAgo(x.ck||Date.now())} ago`;
-  if(!ids.length)return "Not checked yet: the first read of the shop is under way";
-  if(busy)return "Checking with the shop…";
-  const f=live.failAt.get(x);if(f&&f>=(x.ck||0))return `Couldn’t check with the shop just now · ${x.ck?`last checked ${fmtDT(new Date(x.ck).toISOString())}`:"not checked yet"}`;
-  if(!x.ck)return "Not checked yet";
-  if(x.chk&&x.chk.at>=x.ck&&x.chk.was!==x.chk.now)return `In stock · price changed to ${inr(x.chk.now)} (was ${inr(x.chk.was)}) · checked ${liveAgo(x.ck)} ago`;
-  return `In stock · checked with the shop ${liveAgo(x.ck)} ago`}
-function liveOpened(x){live.open=x;if(live.mode!=="off")liveWant(idsOf(x).filter(Boolean),0)}
+// When the list last read the listing, never that it checks it now (research R6): only a Sync reads the shop.
+function liveCheckLine(x){const at=t=>fmtDT(new Date(t).toISOString());
+  if(x.sold)return `Sold out · found at the Sync of ${at(x.ck||live.fullAt||Date.now())}`;
+  if(x.ck&&x.chk&&x.chk.at>=x.ck&&x.chk.was!==x.chk.now)return `In stock · price changed to ${inr(x.chk.now)} (was ${inr(x.chk.was)}) at the last Sync · ${at(x.ck)}`;
+  if(x.ck)return `In stock when last read from the shop · ${at(x.ck)}`;
+  const t=live.fullAt||Date.parse(syncState().lastAt||"")||0;
+  if(t)return `In stock when last read from the shop · ${at(t)}`;
+  if(SRC.kind==="builtin"||SRC.base==="builtin")return `From the built-in list of ${fmtD(BUILTIN.asOf||"2026-10-23")} 2026 · click Sync to read the shop`;
+  return "From your own file · click Sync to read the shop"}
+function liveOpened(x){live.open=x}
 function liveDrawer(){const x=live.open,el=$("dCheck");if(!x||!el||!$("drawer").classList.contains("on"))return;
   el.textContent=liveCheckLine(x);
   const pr=$("dBody").querySelector(".dprice");if(pr)pr.innerHTML=`<b>${inr(x.s)}</b><s>${inr(x.r)}</s><span class="sv">You save ${inr(x.save)} (${x.disc}%)</span>`;
@@ -1432,42 +1417,43 @@ function liveSetUpd(g){if(live.mode!=="off")g.upd=!!live.cutoff&&(g.fs||0)>live.
 function liveVisit(){if(live.mode==="off"||!onScreen())return;let rec=null;
   try{rec=JSON.parse(localStorage.getItem("bfa-finder-visit")||"null")}catch(e){}
   const v=BFASync.live.visit(rec,Date.now());try{localStorage.setItem("bfa-finder-visit",JSON.stringify(v.record))}catch(e){}
-  if(v.cutoff!==live.cutoff){live.cutoff=v.cutoff;items.forEach(liveSetUpd);liveCounts()}}
+  if(v.cutoff!==live.cutoff){live.cutoff=v.cutoff;items.forEach(liveSetUpd)}
+  // The flags are drawn once, as the page opens; later visits change only the flags, for the next redraw the user asks for.
+  if(!live.visitDrawn){live.visitDrawn=true;buildCats();buildFilters();render(false)}}
 function liveLbl(k){const lv=typeof live!=="undefined"&&live.mode!=="off";
   return k==="badge"?(lv?"New since last visit":"Just added"):(lv?"New since your last visit":"Added in the last update")}
-function liveWording(){const tn=[...$("updOpt").childNodes].find(n=>n.nodeType===3&&n.textContent.trim());if(tn)tn.textContent=` ${liveLbl("filter")}`}
+function liveWording(){const tn=[...$("updOpt").childNodes].find(n=>n.nodeType===3&&n.textContent.trim());const t=` ${liveLbl("filter")}`;if(tn&&tn.textContent!==t)tn.textContent=t}
 
 /* the footer's source line */
 let liveNoteOrig=null;
-function liveSrcNote(on){const p=$("srcNote");if(!p)return;if(liveNoteOrig==null)liveNoteOrig=p.innerHTML;
-  p.innerHTML=on?"Source: BuyFromAuction’s in-stock listings priced ₹50 to ₹1,59,300, read live from the shop. Identical listings at the same price are grouped and shown as units. Discounts are measured against the site’s own regular price.":liveNoteOrig}
-function liveSubText(){const r=live.reading,pct=r&&r.total?Math.min(100,Math.round(100*r.done/r.total)):0;
-  const t=live.lastNews||live.fullAt,from=SRC.kind==="builtin"||!t?`the built-in list of ${fmtD(BUILTIN.asOf||"2026-10-23")}`:fmtDT(new Date(t).toISOString());
-  const clock=v=>new Date(v).toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata",hour:"numeric",minute:"2-digit"});
-  if(live.mode==="live")return `Live from BuyFromAuction · checked ${liveAgo(t||Date.now())} ago`+(r?` · rechecking the whole shop, ${pct}%`:"");
-  if(live.mode==="updating")return `Updating from BuyFromAuction · ${pct}% of the shop read · showing the list from ${from}`;
-  const why={refused:`the shop is refusing requests, trying again at ${clock(live.backoff.until)}`,challenge:`the shop asked for a security check, trying again at ${clock(live.backoff.until)}`,
-    offline:"no connection",watcher:"the Deal watcher tab stopped answering",files:"this page’s files are out of step (upload index.html and bfa-sync.js together)"}[live.reason]||"the shop can’t be reached";
-  return `Not live: ${why} · showing the list from ${from}`}
+function liveSrcNote(){const p=$("srcNote");if(!p)return;if(liveNoteOrig==null)liveNoteOrig=p.innerHTML;
+  p.innerHTML=SRC.kind==="cleared"?"Source: BuyFromAuction’s in-stock listings priced ₹50 to ₹1,59,300. The store is empty until your next Sync."
+    :live.mode!=="off"&&SRC.fullAt?"Source: BuyFromAuction’s in-stock listings priced ₹50 to ₹1,59,300, as read from the shop at your last Sync. Identical listings at the same price are grouped and shown as units. Discounts are measured against the site’s own regular price."
+    :liveNoteOrig}
+// The header while a Sync reads, or when Sync can't reach the shop. It changes with the state and the read's
+// progress, never on a timer.
+function liveSubText(){const r=live.reading,t=live.fullAt||Date.parse(syncState().lastAt||"")||0;
+  const from=SRC.kind==="cleared"?"the empty store":(SRC.kind==="builtin"||SRC.base==="builtin")&&!live.fullAt?`the built-in list of ${fmtD(BUILTIN.asOf||"2026-10-23")}`
+    :t?`the list from ${fmtDT(new Date(t).toISOString())}`:"your own list";
+  if(r)return `Syncing with BuyFromAuction · ${r.paused?"paused until this tab is showing":`${r.phase||"Connecting to the shop"}${r.total>1?` (${r.done} of ${r.total})`:""}`} · showing ${from}`;
+  const again=` · try Sync again after ${liveClock(live.backoff.until)} · showing ${from}, unchanged`;
+  return {refused:`Couldn’t sync: the shop is refusing requests${again}`,challenge:`Couldn’t sync: the shop asked for a security check${again}`,
+    offline:`No connection, so Sync can’t reach the shop · showing ${from}`,watcher:`The Deal watcher tab stopped answering, so Sync can’t reach the shop · showing ${from}`,
+    files:`This page’s files are out of step (upload index.html and bfa-sync.js together) · showing ${from}`}[live.reason]||`Sync can’t reach the shop · showing ${from}`}
 
-/* the watcher going away (Story 5): not live at once; the standalone page goes back to today's ways after 150 s */
+/* the watcher going away (Story 5): Sync can't reach the shop at once; the standalone page goes back to today's ways after 150 s */
 function liveWatcherCheck(){if(!booted)return;if(live.mode==="off"){live.goneSince=0;return}
-  if(watchOn()){live.goneSince=0;if(live.mode==="notlive"&&live.reason==="watcher")liveSetMode(liveFresh());return}
+  if(watchOn()){live.goneSince=0;if(live.mode==="notlive"&&live.reason==="watcher")liveSetMode("live");return}
   if(!live.goneSince){live.goneSince=Date.now();if(live.reading&&live.readCtl)live.readCtl.abort();liveSetMode("notlive","watcher")}
   if(!ON_SHOP&&window.parent===window&&Date.now()-live.goneSince>=LIVE.watcherGoneMs)liveStop()}
 
 let liveTimersOn=false;
 function liveTimers(){if(liveTimersOn)return;liveTimersOn=true;
-  setInterval(liveDue,30000);
-  setInterval(()=>{if(live.mode!=="off"){setSub();liveDrawer()}},5000);
-  setInterval(()=>{if(live.tokens<LIVE.checkBurst){live.tokens++;livePump()}},60000/LIVE.checksPerMin);
   setInterval(liveVisit,LIVE.visitBeatMs);
-  addEventListener("live-shown",()=>{liveVisit();liveDue();livePump()});
-  addEventListener("online",()=>{if(live.mode==="notlive"&&live.reason==="offline"){liveSetMode(liveFresh());liveDue();livePump()}});
+  addEventListener("live-shown",()=>liveVisit());
+  addEventListener("online",()=>{if(live.mode==="notlive"&&live.reason==="offline")liveSetMode("live")});
   addEventListener("offline",()=>{if(live.mode!=="off"&&live.reason!=="files")liveSetMode("notlive","offline")});
-  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"&&live.saveT)liveSaveNow(false)});
   addEventListener("pagehide",()=>{if(live.readCtl)live.readCtl.abort();liveLeaseFree()})}
-$("liveGo").onclick=()=>live.mode!=="off"?liveShowPending():applyLive();
 
 const liveCancel=$("syncCancel").onclick;$("syncCancel").onclick=e=>{if(live.readCtl&&!syncCtl){live.readCtl.abort();return}liveCancel(e)};
 
@@ -1477,9 +1463,13 @@ try{D=await loadData()}catch(e){loadErr=e.message;
   try{const r=await fetch(DATA_URL,{cache:"no-store"});D=await r.json();if(!Array.isArray(D.rows))throw 0}catch(e2){D={rows:[],enr:[]}}
   document.body.insertAdjacentHTML("afterbegin",`<div style="padding:14px;background:#fee;color:#900;font:14px sans-serif">Could not load your data link (${esc(loadErr)}). Showing the default list instead. Check the link is public ("Anyone with the link") and the sheet has title, sale price and MRP columns.</div>`)}
 ENR=D.enr;BUILTIN.asOf=D.asOf||"";
-items=fromBuiltIn();probe();setSub();buildCats();buildFilters();render(true);srcInfo();
-try{const v=await IDB.get("dataset");if(v&&v.rows&&v.rows.length&&v.bv&&BUILTIN.asOf&&v.bv!==BUILTIN.asOf){await IDB.del("dataset");toast(`The built-in list is now the ${fmtD(BUILTIN.asOf)} export, so earlier uploads were cleared. Add new deltas on top of it.`)}
-  else if(v&&v.rows&&v.rows.length){setItems(unpack(v.rows),v.src);toast(`Showing your updated list (${items.length.toLocaleString("en-IN")} items). Use “Update data” to change it.`)}}catch(e){}
+// The kept list is read before anything is drawn, so no other list shows first, even for a moment (feature 006).
+let v=null,note="";try{v=await IDB.get("dataset")}catch(e){}
+if(v&&v.src&&v.src.kind==="cleared"){items=finish([]);SRC=v.src}
+else if(v&&v.rows&&v.rows.length&&v.bv&&BUILTIN.asOf&&v.bv!==BUILTIN.asOf){try{await IDB.del("dataset")}catch(e){}items=fromBuiltIn();note=`The built-in list is now the ${fmtD(BUILTIN.asOf)} export, so earlier uploads were cleared. Add new deltas on top of it.`}
+else if(v&&v.rows&&v.rows.length){items=unpack(v.rows);SRC=v.src;note=`Showing your updated list (${items.length.toLocaleString("en-IN")} items). Use “Update data” to change it.`}
+else items=fromBuiltIn();
+probe();setSub();buildCats();buildFilters();render(true);srcInfo();if(note)toast(note);
 booted=true;liveInfo();liveStart()})();
 </script>
 </body>
